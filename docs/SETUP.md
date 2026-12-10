@@ -9,6 +9,12 @@ See the [README](../README.md) for the overview and [STATUS.md](STATUS.md) for w
    - Groq: set `GROQ_API_KEY` in `.env` (several keys, comma-separated, form a key pool).
 3. `cp .env.example .env` and adjust.
 4. `pnpm install`
+
+One command from here: `pnpm start` starts Docker (Docker Desktop on Windows/macOS), waits for
+PostgreSQL and Redis to be healthy, then runs the API, worker, web app and marketing site. If the
+API port is taken it uses the next free one and points the web app's proxy at it. Ctrl+C stops the
+servers; `pnpm infra:down` stops the containers. Or step by step:
+
 5. `pnpm infra:up` — PostgreSQL on `localhost:5433`, Redis on `localhost:6380`
    (non-default host ports avoid clashing with locally installed Postgres/Redis).
 6. `pnpm dev` — API on `:8080`, worker, web on `:5173`. Migrations run on start.
