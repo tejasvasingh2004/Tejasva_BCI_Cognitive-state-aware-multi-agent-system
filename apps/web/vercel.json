@@ -5,6 +5,7 @@
   "buildCommand": "pnpm build",
   "outputDirectory": "dist",
   "rewrites": [
+    { "source": "/api/:path*", "destination": "https://tejasvabcicognitive-state-aware-multi-agent-sy-production.up.railway.app/:path*" },
     { "source": "/((?!assets/).*)", "destination": "/index.html" }
   ]
 }
