@@ -67,11 +67,14 @@ export const RunEventData = {
     waitMs: z.number().nonnegative(),
     reason: z.string(),
   }),
+  'model.hedged': z.object({ callId: z.string(), from: z.string(), to: z.string(), afterMs: z.number() }),
   'model.fallback': z.object({
     callId: z.string(),
     from: z.string(),
     to: z.string(),
     reason: z.string(),
+    /** Failover to the same model on another provider (not a downgrade). */
+    sameModel: z.boolean().optional(),
   }),
   'model.completed': z.object({
     callId: z.string(),
@@ -84,6 +87,8 @@ export const RunEventData = {
     finishReason: z.string().optional(),
     attempts: z.number().int(),
     error: z.string().optional(),
+    /** Replayed from a checkpoint of an earlier attempt (no provider call, not billed again). */
+    resumed: z.boolean().optional(),
   }),
   'tool.started': z.object({
     toolCallId: z.string(),

@@ -1,10 +1,11 @@
 import type { Principal } from '@neuroflow/contracts';
-import type { Pool } from '@neuroflow/db';
-import type { Redis, RedisRateLimiter, RunControlPublisher, RunEventHub, RunQueue, UsageMeter } from '@neuroflow/bus';
+import type { Pool, ProviderKeyVault } from '@neuroflow/db';
+import type { BudgetService, Redis, RedisRateLimiter, ResponseCache, RunControlPublisher, RunEventHub, RunQueue, UsageMeter, WebhookService } from '@neuroflow/bus';
+import type { WorkspaceGateways } from './gateway-mode';
 import type { CognitiveStateProvider } from '@neuroflow/cognitive';
 import type { MemoryService } from '@neuroflow/memory';
 import type { DefaultModelGateway } from '@neuroflow/models';
-import type { Logger } from '@neuroflow/observability';
+import type { ErrorReporter, Logger } from '@neuroflow/observability';
 import type { ToolRegistry } from '@neuroflow/tools';
 import type { WorkspaceEventHub } from '@neuroflow/bus';
 import type { CodeWorkspaceService, SecretBox } from '@neuroflow/code';
@@ -33,8 +34,25 @@ export type AppDeps = {
   limiter: RedisRateLimiter;
   /** Daily model-token usage per workspace. */
   usage: UsageMeter;
+  /** Dollar budgets: workspace limits are checked when a run is admitted (workers check every call). */
+  budgets: BudgetService;
+  /** Webhook endpoints, signing secret and outbox (workers deliver). */
+  webhooks: WebhookService;
+  /** Gateway mode: per-workspace gateway views (workspace keys + budget guard). */
+  gateways: WorkspaceGateways;
+  /** Gateway mode: opt-in exact-match answer cache per workspace. */
+  responseCache: ResponseCache;
   plans: PlanResolver;
+  /** Unexpected errors (5xx, crashes) → error tracking; a no-op unless SENTRY_DSN is set. */
+  errors: ErrorReporter;
+  /** Workspaces' own provider keys (BYOK), envelope-encrypted. The API stores and checks them; only workers decrypt them for runs. */
+  providerKeys: ProviderKeyVault;
 };
+
+/** The model catalogue as one workspace sees it: its own keys, plus platform keys when enabled. */
+export async function modelScope(deps: Pick<AppDeps, 'providerKeys' | 'config'>, workspaceId: string) {
+  return { credentialProviders: await deps.providerKeys.activeProviders(workspaceId), platformKeys: deps.config.PLATFORM_MODEL_KEYS === 'enabled' };
+}
 
 declare module 'fastify' {
   interface FastifyRequest {

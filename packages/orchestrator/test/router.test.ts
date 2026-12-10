@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ModelInfo } from '@neuroflow/contracts';
 import { derivePolicy } from '@neuroflow/cognitive';
-import { buildContext, classifyTask, planExecution, RoutingError } from '../src';
+import { buildContext, classifyTask, modelIdentity, planExecution, RoutingError } from '../src';
 
 const model = (ref: string, tier: ModelInfo['tier'], available = true): ModelInfo => ({
   ref,
@@ -135,6 +135,16 @@ describe('planExecution', () => {
 });
 
 describe('buildContext', () => {
+  it('states the routed model so the model does not guess its own identity', () => {
+    const plan = planExecution({ ...base, lastUserMessage: 'which model are you?' });
+    const { messages } = buildContext({ plan, history: [{ role: 'user', content: 'which model are you?' }], model: 'groq/openai/gpt-oss-120b' });
+    expect(messages[0]!.content).toContain('You are running on the model "openai/gpt-oss-120b" served by Groq');
+    expect(modelIdentity('qwen/qwen3:8b')).toContain('"qwen3:8b" served by a Qwen model server');
+    expect(modelIdentity('custom-model')).toContain('"custom-model", through');
+    // Without a model (e.g. evaluator prompts built elsewhere) nothing is claimed.
+    expect(buildContext({ plan, history: [{ role: 'user', content: 'x' }] }).messages[0]!.content).not.toContain('You are running on');
+  });
+
   it('bounds history and always keeps system + current task', () => {
     const plan = planExecution({ ...base, lastUserMessage: 'x' });
     plan.contextPolicy.maxInputTokens = 300;
@@ -179,9 +189,9 @@ describe('buildContext', () => {
         { role: 'user', content: 'second' },
       ],
     });
-    expect(messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'assistant', 'user']);
+    expect(messages.map((m) => m.role)).toEqual(['system', 'system', 'user', 'assistant', 'assistant', 'user']);
     expect(messages.some((m) => m.toolCalls)).toBe(false);
-    expect(messages[2]!.content).toContain('[called tools: lookup({})]');
+    expect(messages[3]!.content).toContain('[called tools: lookup({})]');
   });
 });
 
@@ -244,5 +254,28 @@ describe('planExecution budgets and preferences', () => {
     expect(() =>
       planExecution({ ...base, availableAgents: ['assistant'], request: { ...base.request, agent: 'ghost' }, lastUserMessage: 'hi' }),
     ).toThrow(RoutingError);
+  });
+});
+
+describe('model choice for code runs', () => {
+  const tiny = model('qwen/qwen3:0.6b', 'fast');
+  const strong = model('groq/openai/gpt-oss-120b', 'strong');
+  const mid = model('groq/openai/gpt-oss-20b', 'balanced');
+  const code = { workspaceContext: { codeWorkspaceId: '00000000-0000-4000-8000-000000000001', approvalMode: 'review' as const } };
+  const plan = (request: Record<string, unknown>, defaultModel = tiny.ref) =>
+    planExecution({ ...base, models: [tiny, mid, strong], defaultModel, availableTools: ['read_file'], request: { ...base.request, ...request } as never, lastUserMessage: 'Fix the failing test' });
+
+  it('uses the strongest tool-capable model when the default is a small local model', () => {
+    const p = plan(code);
+    expect(p.models[0]!.model).toBe('groq/openai/gpt-oss-120b');
+    expect(p.rationale.join(' ')).toContain('instead of the default qwen/qwen3:0.6b, which is too small');
+  });
+
+  it('keeps a capable default, honours an explicit choice, and leaves chat runs on the default', () => {
+    expect(plan(code, strong.ref).models[0]!.model).toBe(strong.ref);
+    // A balanced default is capable enough: it is not replaced by a (possibly expensive) strong model.
+    expect(plan(code, mid.ref).models[0]!.model).toBe(mid.ref);
+    expect(plan({ ...code, selectedModel: mid.ref }).models[0]!.model).toBe(mid.ref);
+    expect(plan({}).models[0]!.model).toBe(tiny.ref);
   });
 });

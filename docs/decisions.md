@@ -188,3 +188,238 @@ token and a test repository.
   run; without a slot the job is delayed 1–2 s (`DelayedError`, no attempt used) and other
   tenants' jobs proceed. Admission caps bound how many jobs a tenant can queue in the first place.
 - Jobs left on the old single queue are still processed by the runs worker.
+
+## Plan Review, Tasks and Workspace Settings
+
+### Plan Review
+- **Opt-in, not default.** Most tasks are small; a mandatory review step would slow them down.
+  It is enabled per task ("Plan first" in the composer) or per workspace (Workspace Settings →
+  "Review plans first"); an explicit value in the request wins over the workspace default.
+- **Same approval channel as patches.** The orchestrator waits on the existing approval gate
+  (`control.waitForApproval`), whose messages now carry a `data` payload (edited steps, feedback).
+  No new transport, and the wait survives across API processes because it goes through Redis.
+- **Decisions:** approve (optionally with edited steps or summary), revise (feedback, at most
+  `MAX_PLAN_REVISIONS = 3` new plans) or reject (the run ends without touching the repository).
+  `PlanDecisionBody` is a discriminated union so each decision is validated on its own shape.
+- **Timeout:** at least 15 minutes (`max(approvalTimeoutMs, 15 min)`), longer than a patch review,
+  because reading a plan takes more time than reading a one-line diff.
+- The approved plan is given to the agent as an explicit instruction ("Plan approved by the user —
+  follow it"); events `plan.review_required`, `plan.approved`, `plan.rejected` make the decision
+  visible in Activity and Replay. Migration 0006 adds `plan` as an approval subject.
+
+### Workspace Settings
+- Stored as `code_workspaces.settings` jsonb (migration 0007) rather than new columns: the set of
+  defaults (default model, Plan Review default, sandbox image) is expected to grow, and every
+  field is optional with a code-side default.
+- Validated at the API: the default model must exist in the Model Lab catalogue (or be an active
+  `deployment/<name>`), and the sandbox image must come from a curated list
+  (`SANDBOX_IMAGE_CHOICES`), so a workspace setting can never point the sandbox at an arbitrary
+  image.
+- Command overrides are a partial map; an empty value removes the override and falls back to the
+  detected command. Settings are stripped from the public workspace payload and returned by the
+  workspace detail endpoint only.
+
+### Tasks
+- The task list is a query over existing run records (status, timing, cost, tokens, diff stats,
+  tests, agent branch, PR reference, whether the plan was reviewed) — no new table. Replay stays
+  read-only.
+
+## Marketing site
+
+- **Separate app** (`apps/site`), not routes inside `apps/web`: it deploys and caches
+  independently, never ships the product bundle, and can be hosted on a static CDN.
+- **Pre-rendered** per route with the SSR bundle; the client hydrates only when the HTML belongs to
+  the current URL (`data-route`), because some hosts serve the home page for unknown paths.
+- **Animation without hiding content:** reveal effects start visible in the HTML and only animate
+  elements that are below the fold when the page loads, so crawlers and no-JS visitors see
+  everything. Framer Motion's initial `opacity: 0` in SSR output was replaced by CSS animations.
+- **3D with CSS, not WebGL:** perspective transforms driven by CSS variables (`--px`/`--py` for the
+  pointer, `--sy`/`--p` for scroll) written by a small `Stage` component in `requestAnimationFrame`.
+  No React re-render per frame, no large 3D library, text stays crisp, and the pre-rendered page is
+  complete. Orbit labels use `offset-path` instead of nested 3D transforms, which flattened.
+- **Palette:** icy blue glass (sky canvas, frosted panels with cyan edges, cobalt accent, navy
+  text) chosen to match a reference image; the earlier warm porcelain palette was replaced.
+- Plan limits on the pricing page are imported from the same definitions the API enforces, through
+  a zod-free entry point (`@neuroflow/contracts/plans`) so the site bundle stays small.
+
+## Deployment
+
+- Static frontends on Vercel (`apps/site`, `apps/web`), each with its own `vercel.json`; the web app
+  rewrites every non-asset path to `index.html` for client-side routing.
+- The API builds with Nixpacks on Railway (Node 22, pnpm 9 via corepack). `.npmrc` hoists
+  dependencies (`shamefully-hoist`) because the bundled API resolves some runtime packages from the
+  root at start-up; runtime dependencies (e.g. `pino`) are declared explicitly in `apps/api` and
+  `apps/worker`.
+- The worker is a separate process from the same build and needs a Docker daemon for the sandbox;
+  hosts without Docker can still serve the API and the web app.
+
+## Bring your own key (BYOK)
+
+- **Envelope encryption, KMS-ready.** Each workspace gets a random 256-bit data key, stored only
+  wrapped by a key-encryption key; provider keys are sealed with AES-256-GCM under the data key. The
+  authenticated data binds each ciphertext to workspace, provider and key id, so a ciphertext copied
+  to another row will not open. The KEK sits behind `KeyEncryptionKey`: `SECRETS_KEY` derives it
+  today (with a distinct derivation from the key that seals GitHub tokens); a KMS implementation
+  replaces it without touching stored provider keys, which only need their data keys re-wrapped.
+- **Write-only keys.** A key is verified with the provider (`GET /models` with the key) before it is
+  stored. Afterwards the API returns only its last four characters; a keyed hash (HMAC with the
+  workspace's data key) detects duplicates without storing anything reversible. Only workers decrypt,
+  per run, and the result is never logged, persisted or sent to a model.
+- **The gateway does not know about tenants.** A request carries optional credentials; the worker
+  builds a per-run view with `gateway.scoped(credentials, { platformKeys })` and hands it to the
+  orchestrator for the whole run (routing, defaults, every model call). The orchestrator, router and
+  strategies are unchanged.
+- **Isolated budgets.** A tenant key gets its own rate-limit scope (`<provider>:tenant:<keyId>`):
+  a provider `retry-after` on one tenant's key blocks only that key. Platform token buckets and
+  concurrency slots protect the platform's keys and do not apply to tenant keys.
+- **Platform keys are a deployment choice.** `PLATFORM_MODEL_KEYS=enabled` (default) lets platform
+  keys serve workspaces without their own; `disabled` makes a deployment BYOK-only. A workspace key
+  always wins for its provider. An invalid key is skipped until it verifies again.
+- **KMS.** `KEK_PROVIDER=aws-kms` wraps data keys with AWS KMS `Encrypt`, binding each to its
+  workspace with the KMS encryption context (enforced by `Decrypt`, visible in CloudTrail); the SDK
+  is loaded only when configured. `KEK_PROVIDER=vault` uses HashiCorp Vault or OpenBao Transit,
+  free and self-hostable; the workspace context is sealed with the data key and checked on unwrap,
+  so it works with any Transit key. A key ring holds the primary KEK plus the local one: data keys
+  wrapped before a migration still open and are re-wrapped with the primary on first use, or all
+  at once with `pnpm keys:rewrap`. Provider keys themselves are never re-encrypted.
+  `KEK_PROVIDER=gcp-kms` uses Cloud KMS over REST (no gRPC SDK): `encrypt` / `decrypt` with the
+  workspace context as additional authenticated data; tokens from a service-account key (signed
+  RS256 JWT) or the metadata server, cached until shortly before expiry.
+- **Rejected keys are retired automatically.** When a provider answers 401 to a workspace key during
+  a run or gateway call, the key is marked invalid (once, with a `provider_key.invalidated` audit
+  event) and later runs stop using it until someone checks it again. 403 does not invalidate: it is
+  often a per-model permission, not a dead key. The stored reason is NeuroFlow's own text, never
+  the provider's message, which can echo part of the key.
+
+## SDKs
+
+- **No runtime dependencies.** The TypeScript SDK uses `fetch`, Web Streams and Web Crypto, so the
+  same build runs in Node 18+, Bun, Deno, edge runtimes and browsers. The Python SDK uses only the
+  standard library (`urllib`), so installing it never conflicts with an application's HTTP stack.
+- **Types are declared, then checked.** The TypeScript SDK cannot depend on the private contracts
+  package, so its types are hand-written; a compile-time test assigns the server's `Run` and
+  `RunEvent` to the SDK's and the SDK's request to the server's, so drift fails the build.
+- **Safe retries.** Only rate limits, `5xx`, timeouts and network errors are retried, with
+  exponential backoff and `Retry-After`. `runs.create` always sends an `Idempotency-Key`
+  (generated per call), so a retry after a lost response returns the same run rather than
+  starting a second one. Approvals are not retried automatically.
+- **Streams resume.** Event streams reconnect with `Last-Event-ID` and drop repeated sequence
+  numbers, so a flaky connection neither loses nor duplicates events; the stream ends at the
+  terminal event.
+
+## Fast and cheap (orchestrator roadmap Phase 2)
+
+- **Gateway mode runs on the API, deliberately.** A single model call does not need the queue, a
+  worker or the orchestrator, and those hops dominate time to first token. The API therefore
+  decrypts the workspace's provider keys for gateway calls (cached 30 s per process); it already
+  held the KEK to verify keys. Everything around the call is unchanged: admission (token quota,
+  dollar budgets), the per-call budget guard, provider budgets shared through Redis, retries,
+  fallbacks. Records are written after the response, so they add nothing before the first token.
+  Gate: overhead measured server-side (arrival → provider request), p95 < 50 ms.
+- **Response cache: exact match only.** Semantic caching can return an answer to a different
+  question; exact match cannot. It is opt-in per request, keyed by workspace + model + messages +
+  parameters, and limited to single-turn, tool-free requests. Semantic caching is not implemented.
+- **Prompt layout serves provider caches.** Providers cache the longest unchanged prefix, so the
+  system prompt is a stable core plus a volatile tail, and an agent loop only appends. For Claude
+  an explicit breakpoint sits on the core and automatic caching follows the growing transcript in
+  tool loops (not in single-shot calls, which would only pay the cache write).
+- **Learned routing optimises cost at equal quality** (RouteLLM's objective), from outcomes NeuroFlow
+  already records: the last evaluation of each direct or single-agent run, failures as 0, cost and
+  duration. A model needs 20 samples per task class to be trusted; explicit choices and latency,
+  cost or cognitive constraints always win. Exploration (5 %) only tries models within one tier.
+- **Parallel tools only where order cannot matter.** Consecutive calls to tools without side
+  effects, approvals or a prepare step share a batch; anything else runs alone, in order.
+
+## Self-healing (orchestrator roadmap Phase 3)
+
+- **Failover keeps the model before it changes the model.** Catalog entries carry a family; the
+  chain inserts equivalents on providers the caller can use right after each model.
+- **Concurrency adapts to latency, not to a configured number.** Gradient2-style: time to first
+  token is the latency signal (total time depends on output length); the limit grows by about
+  √limit while short-term latency stays within 2× the baseline, shrinks proportionally beyond it,
+  and backs off ×0.75 on 429 / 5xx / timeouts. Calls over the limit wait, then fail over. Limits
+  are per process; shared provider budgets stay in Redis.
+- **Hedging is opt-in.** The cancelled request may still cost prompt tokens, so it is a per-run,
+  per-call or per-deployment choice. Only before the first token; pre-output events are buffered so
+  only the winner's events reach the run.
+- **Durable steps are content-addressed.** A checkpoint key is a hash of role, messages, tools and
+  output format plus an occurrence counter, so the same execution path yields the same keys on
+  every attempt — including parallel strategies, whose call order varies. A resumed attempt keeps
+  its stored plan (so learned-routing exploration cannot change the path) and reuses every
+  recorded tool result. Replayed calls are not billed again. Limit: a step whose inputs differ on
+  resume (e.g. across midnight, the date in the prompt) runs again.
+- **The sandbox fails closed.** With `SANDBOX_RUNTIME` set, a daemon without that runtime means no
+  commands run, never a silent fallback to runc. gVisor works on the Oracle Ampere VM; Kata
+  (Firecracker) needs nested virtualisation or bare metal.
+
+## Webhooks and async runs
+
+- **Standard Webhooks, not a custom scheme.** `webhook-id` / `webhook-timestamp` /
+  `webhook-signature` with HMAC-SHA256 over `id.timestamp.body` and a `whsec_` secret: receivers can
+  use any Standard Webhooks library, and the id doubles as an idempotency key across retries.
+- **One signing secret per workspace.** It signs registered endpoints and per-run callback URLs
+  alike, so an async run needs no extra setup. It is sealed with `SECRETS_KEY` (workers must sign
+  with it), readable by admins (audited) and rotated with a 24-hour overlap during which both
+  secrets sign. The worker reads it per delivery, so a rotation applies at once.
+- **A Postgres outbox, not a Redis queue.** Events become `webhook_deliveries` rows after the run
+  event itself is persisted. Every worker claims due rows with `FOR UPDATE SKIP LOCKED` under a
+  lease, so deliveries survive Redis loss and worker crashes, retries are a timestamp, and resend
+  is an `UPDATE`. Order across events is not guaranteed and is documented.
+- **SSRF defence in depth.** Saving an endpoint or a run's `webhookUrl` requires a public https URL
+  without credentials; at delivery the connection pool resolves DNS itself and refuses private,
+  loopback, link-local, CGNAT and metadata addresses, so DNS rebinding cannot reach internal
+  services. Redirects are not followed; `410 Gone` switches an endpoint off.
+- **Async runs reuse the run API.** Runs were already asynchronous (`POST /v1/runs` returns before
+  work starts); `webhookUrl` adds the push half. Approvals work the same way: the
+  `run.approval_requested` event carries what `POST /v1/runs/:id/approvals` needs.
+
+## Dollar budgets
+
+- **Spend is the recorded cost of model calls.** Each `model_calls` row already carries its estimated
+  cost (catalogue list prices or `MODEL_PRICING`); it now also records the workspace and the provider
+  key that served it. Limits are UTC days and UTC calendar months. Calls to models without a known
+  price do not count and are reported as unpriced; self-hosted models cost 0.
+- **Postgres is the truth, Redis is the counter.** Checks happen before every model call, so they
+  read a Redis counter (micro-dollars, `INCRBY`) instead of summing rows. A missing counter (new
+  period, Redis restart, eviction) is seeded from Postgres on read; workers add a call's cost only to
+  counters that exist (a Lua `EXISTS`/`INCRBY`), after the row is stored, so a seed never counts a
+  call twice. A call recorded while its counter is being seeded can be missed until the counter
+  expires: limits are soft by about one call.
+- **Three enforcement points.** The API refuses new runs when a workspace limit is reached (429
+  `quota_exceeded` with the limit, spend and reset time). Workers pass a guard to the run's gateway
+  view that is checked before every model of the fallback chain: a reached workspace limit stops the
+  run (`spend_limit`); a key over its budget skips that provider, so the chain falls back to other
+  models. It never falls back to a platform key, which would move the tenant's spending onto the
+  platform without anyone deciding to. A single call can overshoot a limit; the next one is refused.
+- **Fresh on refusal.** Budgets are cached for 15 s per process; a refusal is confirmed against
+  freshly read budgets, so a raised limit applies at once on every server.
+- **Alerts are audit events now, webhooks next.** The first time per period that spend crosses the
+  alert threshold or the limit, the worker writes `budget.threshold_reached` or `budget.exceeded`
+  (de-duplicated with a Redis `SET NX` per limit and period). Webhooks will deliver the same events.
+
+## Anthropic, OpenAI and Google providers
+
+- **Claude uses the official SDK, not an OpenAI-compatible shim.** The Messages API differs in ways
+  that matter: system text is a top-level field, tool results are blocks in a user turn, and an
+  assistant turn's thinking blocks must be sent back unchanged while a tool loop continues (their
+  signatures are bound to the model and the conversation). The adapter maps all of this; nothing
+  outside `packages/models` sees the Anthropic format.
+- **Opaque provider state.** The gateway returns an assistant turn's provider-native content as
+  `providerState` ({ provider, model, content }). The orchestrator keeps it on the tool-loop scratch
+  message and passes it back; adapters use it only when provider and model match. It is never shown,
+  logged or persisted, and the public `ChatMessage` contract is unchanged (`ModelMessage` extends it
+  inside the models package).
+- **Stale thinking recovers once.** If the API reports that a replayed thinking block belongs to a
+  different conversation (for example after the context engine compacted an old tool result), the
+  adapter strips thinking blocks and retries once, before any output. Context compaction stays
+  allowed; it costs that turn's earlier reasoning, not the run.
+- **Parameters follow each provider's current models.** Claude: adaptive thinking with its text
+  omitted, `reasoningBudget` → `output_config.effort` (off → low), no sampling parameters, and
+  `required` tool choice sent as `auto` (forced tool choice is rejected). OpenAI reasoning models:
+  `max_completion_tokens`, `reasoning_effort`, no temperature. Gemini: `reasoning_effort`, with
+  `minimal` for off (current Gemini models always think).
+- **Registered for BYOK without platform keys.** The three providers are always registered with a
+  default catalog, so any workspace can add a key; without a server key their models are unavailable
+  in the platform view and never chosen for workspaces that lack a key.
+- **Fine-tuning is stated honestly.** No fine-tuning jobs are started for these providers; OpenAI's
+  own dashboard is named as the place where its fine-tuning lives.

@@ -1,3 +1,4 @@
+import type { LearnedRouting } from './learned-routing';
 import type {
   ChatMessage,
   ExecutionPlan,
@@ -37,7 +38,12 @@ export interface RunStore {
     fallbackFrom?: string;
     finishReason?: string;
     error?: string;
+    /** The workspace provider key that served the call (BYOK). */
+    providerKeyId?: string;
   }): Promise<void>;
+  /** Durable steps: checkpoint a completed step and load a run's checkpoints (optional). */
+  saveStep?(runId: string, key: string, kind: 'model', result: unknown): Promise<void>;
+  loadSteps?(runId: string): Promise<Map<string, unknown>>;
   recordEvaluation(input: {
     runId: string;
     kind: string;
@@ -60,6 +66,8 @@ export type OrchestratorDeps = {
   /** Human decisions outside tool calls (Plan Review). Without it, plans are never held. */
   approvals?: ApprovalGate;
   planReviewTimeoutMs?: number;
+  /** Measured outcomes for learned routing (refreshed by the host); rules apply without them. */
+  learnedRouting?: () => Promise<LearnedRouting | undefined>;
 };
 
 export type RunIdentity = {
@@ -68,16 +76,25 @@ export type RunIdentity = {
   userId: string;
   conversationId: string | null;
   mode: RunMode;
+  /** Execution attempt (1 = first). Later attempts resume from checkpoints. */
+  attempt?: number;
 };
 
 export type ExecuteRunInput = {
   run: RunIdentity;
+  /** A resumed run keeps the plan of its first attempt (no re-routing). */
+  plan?: ExecutionPlan;
   request: Omit<RunRequest, 'messages'>;
   /** Full conversation, oldest first, ending with the new user message(s). */
   history: ChatMessage[];
   scopes: readonly string[];
   signal: AbortSignal;
   emit: EmitFn;
+  /**
+   * The gateway view for this run, e.g. scoped to the tenant's own provider keys (BYOK). Routing,
+   * defaults and every model call of the run use it; defaults to the orchestrator's gateway.
+   */
+  gateway?: ModelGateway;
   /** Additional bounded context sources. */
   context?: {
     workspaceInstructions?: string;

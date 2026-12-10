@@ -4,6 +4,17 @@ import type {
   ApiKeyInfo,
   AuditEvent,
   CreatedApiKey,
+  CreateProviderKeyBody,
+  ProviderKeyInfo,
+  ProviderKeysResponse,
+  UpdateProviderKeyBody,
+  UpdateWorkspaceBudgetBody,
+  CreateWebhookBody,
+  UpdateWebhookBody,
+  WebhookDelivery,
+  WebhookEndpoint,
+  WebhooksResponse,
+  WorkspaceBudget,
   WorkspaceSettings,
   CognitivePolicy,
   CognitiveState,
@@ -15,7 +26,9 @@ import type {
   RunRequestInput,
   Run,
   ToolDescriptor,
+  UsageHistory,
   WorkloadLevel,
+  WorkspaceUsage,
 } from '@neuroflow/contracts';
 
 /** All server communication goes through the NeuroFlow API — never directly to model providers. */
@@ -87,6 +100,26 @@ export const api = {
   createApiKey: (name: string, scopes?: string[]) =>
     request<{ apiKey: CreatedApiKey }>('/v1/api-keys', { method: 'POST', json: { name, ...(scopes ? { scopes } : {}) } }),
   revokeApiKey: (id: string) => request<void>(`/v1/api-keys/${id}`, { method: 'DELETE' }),
+
+  usage: () => request<WorkspaceUsage>('/v1/workspace/usage'),
+  providerKeys: () => request<ProviderKeysResponse>('/v1/provider-keys'),
+  createProviderKey: (body: CreateProviderKeyBody) => request<{ key: ProviderKeyInfo }>('/v1/provider-keys', { method: 'POST', json: body }),
+  verifyProviderKey: (id: string) => request<{ key: ProviderKeyInfo }>(`/v1/provider-keys/${id}/verify`, { method: 'POST' }),
+  deleteProviderKey: (id: string) => request<void>(`/v1/provider-keys/${id}`, { method: 'DELETE' }),
+  updateProviderKey: (id: string, body: UpdateProviderKeyBody) => request<{ key: ProviderKeyInfo }>(`/v1/provider-keys/${id}`, { method: 'PATCH', json: body }),
+  budget: () => request<WorkspaceBudget>('/v1/workspace/budget'),
+  webhooks: () => request<WebhooksResponse>('/v1/webhooks'),
+  createWebhook: (body: Omit<CreateWebhookBody, 'eventTypes'> & { eventTypes?: CreateWebhookBody['eventTypes'] }) =>
+    request<{ endpoint: WebhookEndpoint }>('/v1/webhooks', { method: 'POST', json: body }),
+  updateWebhook: (id: string, body: UpdateWebhookBody) => request<{ endpoint: WebhookEndpoint }>(`/v1/webhooks/${id}`, { method: 'PATCH', json: body }),
+  deleteWebhook: (id: string) => request<void>(`/v1/webhooks/${id}`, { method: 'DELETE' }),
+  testWebhook: (id: string) => request<{ deliveryId: string }>(`/v1/webhooks/${id}/test`, { method: 'POST' }),
+  webhookDeliveries: (limit = 25) => request<{ deliveries: WebhookDelivery[] }>(`/v1/webhooks/deliveries?limit=${limit}`),
+  retryWebhookDelivery: (id: string) => request<{ delivery: WebhookDelivery }>(`/v1/webhooks/deliveries/${id}/retry`, { method: 'POST' }),
+  webhookSecret: () => request<{ secret: string }>('/v1/webhooks/secret'),
+  rotateWebhookSecret: () => request<{ secret: string; previousValidUntil: string }>('/v1/webhooks/secret/rotate', { method: 'POST' }),
+  updateBudget: (body: UpdateWorkspaceBudgetBody) => request<WorkspaceBudget>('/v1/workspace/budget', { method: 'PUT', json: body }),
+  usageHistory: (days: number) => request<UsageHistory>(`/v1/workspace/usage/history?days=${days}`),
 
   settings: () => request<{ settings: WorkspaceSettings; canEdit: boolean }>('/v1/workspace/settings'),
   updateSettings: (patch: Partial<WorkspaceSettings>) =>

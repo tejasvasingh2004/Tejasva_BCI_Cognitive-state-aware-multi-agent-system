@@ -40,18 +40,22 @@ export class Orchestrator {
         throwIfCancelled(input.signal);
         input.emit('router.started', {});
 
+        const gateway = input.gateway ?? this.deps.gateway;
+        const deps = input.gateway ? { ...this.deps, gateway } : this.deps;
         const custom = await this.loadAgents(input.run.workspaceId);
         const catalog = new AgentCatalog([...(this.deps.agents ?? []), ...custom]);
         const cognitive = input.run.mode === 'cognitive' ? await this.resolveCognitive(input) : undefined;
         const lastUser = [...input.history].reverse().find((m) => m.role === 'user')?.content ?? '';
 
-        const plan = await withSpan('router.plan', { 'run.id': input.run.id }, async (routeSpan) => {
+        const resumed = (input.run.attempt ?? 1) > 1;
+        const learned = resumed && input.plan ? undefined : await this.deps.learnedRouting?.().catch(() => undefined);
+        const plan = resumed && input.plan ? input.plan : await withSpan('router.plan', { 'run.id': input.run.id }, async (routeSpan) => {
           const p = planExecution({
             mode: input.run.mode,
             request: input.request,
             lastUserMessage: lastUser,
-            models: this.deps.gateway.listModels(),
-            defaultModel: this.deps.gateway.defaultModel(),
+            models: gateway.listModels(),
+            defaultModel: gateway.defaultModel(),
             // Repository tools exist only in code runs; Restricted mode only gets side-effect-free tools.
             availableTools: this.deps.tools.registry.namesFor({
               code: Boolean(input.request.workspaceContext),
@@ -59,6 +63,7 @@ export class Orchestrator {
             }),
             availableAgents: catalog.ids(),
             ...(cognitive ? { cognitive } : {}),
+            ...(learned ? { learned } : {}),
           });
           routeSpan.setAttributes({
             'plan.strategy': p.agentStrategy,
@@ -96,7 +101,7 @@ export class Orchestrator {
           scopes: input.scopes,
           signal,
           emit,
-          deps: this.deps,
+          deps,
           agents: catalog,
           budget: new RunBudget(plan),
           response,
@@ -114,6 +119,9 @@ export class Orchestrator {
             ...(input.context?.code ? { code: input.context.code } : {}),
           },
           ...(codeState ? { code: codeState } : {}),
+          steps: resumed && this.deps.store.loadSteps ? await this.deps.store.loadSteps(input.run.id).catch(() => new Map()) : new Map(),
+          stepOccurrences: new Map(),
+          resumed,
         };
         ctxRef = ctx;
         const strategyResult = await STRATEGIES[plan.agentStrategy](ctx, lastUser);

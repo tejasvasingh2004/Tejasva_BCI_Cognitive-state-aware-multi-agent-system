@@ -1,5 +1,5 @@
 import type { AuditAction, PlanDecisionBody, Principal, RunRequest } from '@neuroflow/contracts';
-import { RunEventEmitter, runPriority, UsageMeter } from '@neuroflow/bus';
+import { RunEventEmitter, runPriority, spendLimitMessage, UsageMeter, webhookUrlProblem } from '@neuroflow/bus';
 import {
   auditRepo,
   codeApprovalsRepo,
@@ -33,6 +33,11 @@ export class RunManager {
     opts: { source: RunSource; idempotencyKey?: string },
   ): Promise<CreateRunResult> {
     return withSpan('run.create', { 'workspace.id': principal.workspaceId, 'run.source': opts.source }, async (span) => {
+      if (request.webhookUrl) {
+        // Async runs: the callback URL gets the same destination checks as webhook endpoints.
+        const problem = webhookUrlProblem(request.webhookUrl, { allowPrivate: this.deps.config.WEBHOOK_ALLOW_PRIVATE });
+        if (problem) throw new HttpError('bad_request', `webhookUrl: ${problem}`);
+      }
       const admission = await this.admit(principal);
       request = await this.applyModelLab(principal, request);
 
@@ -104,6 +109,7 @@ export class RunManager {
           redis: this.deps.redis,
           runId,
           startSeq: await runEventsRepo.maxSeq(this.deps.pool, runId),
+          onPersisted: (event) => this.deps.webhooks.fromRunEvent(principal.workspaceId, event),
         });
         emitter.emit('run.cancelled', { reason: 'Cancelled before execution started' });
         await emitter.flush();
@@ -257,6 +263,23 @@ export class RunManager {
         retryAfterMs: 5_000,
       });
     }
+    await this.assertSpendable(principal, plan, limits, tokensToday);
+    if (backlog >= this.deps.config.MAX_QUEUE_BACKLOG) {
+      throw new HttpError('overloaded', 'NeuroFlow is at capacity. Please retry shortly.', undefined, true, { retryAfterMs: 10_000 });
+    }
+    return { queuePriority: limits.queuePriority };
+  }
+
+  /**
+   * Admission for a gateway-mode call (one model call streamed from the API, no queue): the daily
+   * token quota and the workspace's dollar budgets, checked concurrently to keep overhead low.
+   */
+  async admitGatewayCall(principal: Principal): Promise<void> {
+    const [{ plan, limits }, tokensToday] = await Promise.all([this.deps.plans.limits(principal.workspaceId), this.deps.usage.tokensToday(principal.workspaceId)]);
+    await this.assertSpendable(principal, plan, limits, tokensToday);
+  }
+
+  private async assertSpendable(principal: Principal, plan: string, limits: { dailyTokens: number | null }, tokensToday: number): Promise<void> {
     if (limits.dailyTokens !== null && tokensToday >= limits.dailyTokens) {
       const resetsAt = UsageMeter.resetsAt();
       throw new HttpError(
@@ -267,9 +290,15 @@ export class RunManager {
         { retryAfterMs: resetsAt.getTime() - Date.now() },
       );
     }
-    if (backlog >= this.deps.config.MAX_QUEUE_BACKLOG) {
-      throw new HttpError('overloaded', 'NeuroFlow is at capacity. Please retry shortly.', undefined, true, { retryAfterMs: 10_000 });
+    const spend = await this.deps.budgets.workspaceBlock(principal.workspaceId);
+    if (spend) {
+      throw new HttpError(
+        'quota_exceeded',
+        spendLimitMessage(spend),
+        { scope: spend.scope, limitUsd: spend.limitUsd, spendUsd: Math.round(spend.spendUsd * 100) / 100, resetsAt: spend.resetsAt.toISOString() },
+        false,
+        { retryAfterMs: spend.resetsAt.getTime() - Date.now() },
+      );
     }
-    return { queuePriority: limits.queuePriority };
   }
 }

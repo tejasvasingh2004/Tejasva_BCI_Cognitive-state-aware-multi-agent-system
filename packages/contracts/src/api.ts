@@ -194,6 +194,19 @@ export const AuditAction = z.enum([
   'code.push',
   'code.pull_request',
   'code.patch_decided',
+  'provider_key.created',
+  'provider_key.verified',
+  'provider_key.deleted',
+  'provider_key.updated',
+  'provider_key.invalidated',
+  'budget.updated',
+  'budget.threshold_reached',
+  'budget.exceeded',
+  'webhook.created',
+  'webhook.updated',
+  'webhook.deleted',
+  'webhook.secret_revealed',
+  'webhook.secret_rotated',
 ]);
 export type AuditAction = z.infer<typeof AuditAction>;
 

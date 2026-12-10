@@ -9,7 +9,7 @@ import type { AddressInfo, Socket } from 'node:net';
 export type MockChunk = { content?: string; reasoning?: string; toolCalls?: Array<{ id: string; name: string; arguments: string }> };
 
 export type MockReply =
-  | { kind: 'stream'; chunks: MockChunk[]; chunkDelayMs?: number; finishReason?: string; usage?: boolean; hangAfter?: number }
+  | { kind: 'stream'; chunks: MockChunk[]; chunkDelayMs?: number; finishReason?: string; usage?: boolean; hangAfter?: number; cachedTokens?: number; headers?: Record<string, string> }
   | { kind: 'error'; status: number; message?: string; retryAfter?: string }
   | { kind: 'hang' };
 
@@ -25,17 +25,31 @@ export type MockScript = (body: MockRequestBody, callIndex: number) => MockReply
 export type MockOpenAIServer = {
   url: string;
   requests: MockRequestBody[];
+  /** The bearer key each chat request was sent with ('' when none), parallel to `requests`. */
+  keys: string[];
+  /** When set, only these bearer keys are accepted (401 otherwise), for chat and `GET /models`. */
+  setValidKeys(keys: string[] | null): void;
   setScript(script: MockScript): void;
   close(): Promise<void>;
 };
 
-export async function startMockOpenAIServer(script: MockScript = defaultScript, port = 0): Promise<MockOpenAIServer> {
+export async function startMockOpenAIServer(script: MockScript = defaultScript, port = 0, host = '127.0.0.1'): Promise<MockOpenAIServer> {
   let current = script;
   const requests: MockRequestBody[] = [];
+  const keys: string[] = [];
+  let validKeys: Set<string> | null = null;
   const sockets = new Set<Socket>();
+  const bearer = (req: IncomingMessage) => String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+  const rejected = (req: IncomingMessage, res: ServerResponse) => {
+    if (!validKeys || validKeys.has(bearer(req))) return false;
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'Invalid API Key' } }));
+    return true;
+  };
 
   const server: Server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-    if (req.method === 'GET' && req.url?.endsWith('/models')) {
+    if (req.method === 'GET' && (req.url?.endsWith('/models') || req.url?.endsWith('/key'))) {
+      if (rejected(req, res)) return;
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ object: 'list', data: [] }));
       return;
@@ -45,8 +59,10 @@ export async function startMockOpenAIServer(script: MockScript = defaultScript, 
       return;
     }
     const raw = await readBody(req);
+    if (rejected(req, res)) return;
     const body = JSON.parse(raw) as MockRequestBody;
     requests.push(body);
+    keys.push(bearer(req));
     const reply = current(body, requests.length - 1);
 
     if (reply.kind === 'error') {
@@ -59,7 +75,7 @@ export async function startMockOpenAIServer(script: MockScript = defaultScript, 
     }
     if (reply.kind === 'hang') return; // never respond
 
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...reply.headers });
     let closed = false;
     res.on('close', () => (closed = true));
     const id = `chatcmpl-mock-${requests.length}`;
@@ -97,7 +113,12 @@ export async function startMockOpenAIServer(script: MockScript = defaultScript, 
         object: 'chat.completion.chunk',
         model: body.model,
         choices: [],
-        usage: { prompt_tokens: 10, completion_tokens: Math.ceil(completion / 4), total_tokens: 10 + Math.ceil(completion / 4) },
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: Math.ceil(completion / 4),
+          total_tokens: 10 + Math.ceil(completion / 4),
+          ...(reply.cachedTokens ? { prompt_tokens_details: { cached_tokens: reply.cachedTokens } } : {}),
+        },
       });
     }
     res.write('data: [DONE]\n\n');
@@ -108,11 +129,15 @@ export async function startMockOpenAIServer(script: MockScript = defaultScript, 
     s.on('close', () => sockets.delete(s));
   });
 
-  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(port, host, resolve));
   const { port: actual } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${actual}/v1`,
     requests,
+    keys,
+    setValidKeys(list) {
+      validKeys = list ? new Set(list) : null;
+    },
     setScript(s) {
       current = s;
     },

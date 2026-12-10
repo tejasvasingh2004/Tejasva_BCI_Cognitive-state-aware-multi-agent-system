@@ -10,7 +10,7 @@ import {
   type ModelEvent,
   type ProviderAdapter,
 } from '../src';
-import { startMockOpenAIServer, textReply, type MockOpenAIServer } from '../src/testing';
+import { defaultScript as defaultScriptRef, startMockOpenAIServer, textReply, type MockOpenAIServer } from '../src/testing';
 
 let qwen: MockOpenAIServer;
 let groq: MockOpenAIServer;
@@ -195,7 +195,8 @@ describe('ModelGateway', () => {
       code: 'unavailable',
     });
     await expect(gw.complete({ model: 'groq/nope', messages: user })).rejects.toMatchObject({ code: 'model_not_found' });
-    expect(gw.listModels()[0]!.available).toBe(false);
+    // A key-based provider without any key is offered in Settings, not listed as models.
+    expect(gw.listModels()).toEqual([]);
   });
 
   it('times out when the first token never arrives', async () => {
@@ -391,5 +392,136 @@ describe('ModelGateway cost and concurrency', () => {
       t.now += 10_000;
       expect(gw.circuits().pool?.state).toBe('half_open');
     });
+  });
+});
+
+describe('workspace keys (BYOK)', () => {
+  const tenantGroq = (key = 'test-key') =>
+    new DefaultModelGateway(
+      [new GroqAdapter({ baseUrl: groq.url, apiKey: key, models: buildCatalog('llama-3.3-70b-versatile') })],
+      { baseBackoffMs: 1, maxBackoffMs: 5 },
+      { sleep: async () => {} },
+    );
+  const ask = [{ role: 'user' as const, content: 'hi' }];
+
+  beforeEach(() => {
+    groq.keys.length = 0;
+    groq.setValidKeys(null);
+    groq.setScript(defaultScriptRef);
+  });
+
+  it("calls the provider with the workspace's key, never the platform key", async () => {
+    const gw = tenantGroq('platform-key');
+    const scoped = gw.scoped({ groq: { keyId: 'k1', apiKey: 'tenant-key' } });
+    await scoped.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask });
+    await gw.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask });
+    expect(groq.keys).toEqual(['tenant-key', 'platform-key']);
+  });
+
+  it('serves a provider with no platform key once the workspace has its own', async () => {
+    const gw = tenantGroq('');
+    expect(gw.listModels().every((m) => !m.available)).toBe(true);
+    const scoped = gw.scoped({ groq: { keyId: 'k1', apiKey: 'tenant-key' } });
+    expect(scoped.listModels()).toEqual([expect.objectContaining({ ref: 'groq/llama-3.3-70b-versatile', available: true, keySource: 'workspace' })]);
+    expect(scoped.defaultModel()).toBe('groq/llama-3.3-70b-versatile');
+    const res = await scoped.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask });
+    expect(res.text).toContain('NeuroFlow mock answer');
+  });
+
+  it('can refuse platform keys: without a workspace key the call fails with a clear message', async () => {
+    const gw = tenantGroq('platform-key');
+    const scoped = gw.scoped({}, { platformKeys: false });
+    expect(scoped.listModels()[0]).toMatchObject({ available: false });
+    await expect(scoped.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask })).rejects.toThrow(/No API key for Groq/);
+    expect(groq.keys).toEqual([]);
+  });
+
+  it('a rate-limited workspace key does not block the platform key or other workspaces', async () => {
+    const t = virtualTime();
+    const gw = new DefaultModelGateway(
+      [new GroqAdapter({ baseUrl: groq.url, apiKey: 'platform-key', models: buildCatalog('llama-3.3-70b-versatile') })],
+      { baseBackoffMs: 1, maxBackoffMs: 5, maxRetries: 0, maxRateLimitWaitMs: 1_000 },
+      t.opts,
+    );
+    groq.setScript((body, i) => (i === 0 ? { kind: 'error', status: 429, retryAfter: '30' } : textReply('ok')));
+    const a = gw.scoped({ groq: { keyId: 'tenant-a', apiKey: 'key-a' } });
+    await expect(a.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask })).rejects.toBeInstanceOf(ModelError);
+    // Tenant A's key is now blocked for 30 s; tenant B and the platform key are unaffected.
+    const b = gw.scoped({ groq: { keyId: 'tenant-b', apiKey: 'key-b' } });
+    await b.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask });
+    await gw.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask });
+    expect(groq.keys).toEqual(['key-a', 'key-b', 'platform-key']);
+    await expect(a.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask })).rejects.toThrow(/rate limiting this workspace's key/);
+    groq.setScript(defaultScriptRef);
+  });
+
+  it('verifies a key against the provider before it is stored', async () => {
+    groq.setValidKeys(['good-key']);
+    const gw = tenantGroq('');
+    expect(await gw.verifyCredential('groq', 'good-key')).toEqual({ ok: true });
+    expect(await gw.verifyCredential('groq', 'bad-key')).toMatchObject({ ok: false, reason: 'rejected' });
+    expect(await gw.verifyCredential('qwen', 'x')).toMatchObject({ ok: false });
+    expect(gw.credentialProviders()).toEqual([{ id: 'groq', displayName: 'Groq', platformKey: false }]);
+  });
+
+  it('reports a workspace key the provider rejects with 401, but not platform keys or 403s', async () => {
+    const rejected: Array<{ provider: string; keyId: string }> = [];
+    const gw = tenantGroq('platform-key');
+    const scoped = gw.scoped({ groq: { keyId: 'k-bad', apiKey: 'revoked' } }, { onCredentialRejected: (i) => void rejected.push(i) });
+    groq.setValidKeys(['platform-key']);
+    await expect(scoped.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask })).rejects.toMatchObject({ code: 'auth' });
+    expect(rejected).toEqual([{ provider: 'groq', keyId: 'k-bad' }]);
+
+    // A platform key failing is an operator problem, not a workspace key to invalidate.
+    groq.setValidKeys(['someone-else']);
+    const platformOnly = gw.scoped({}, { onCredentialRejected: (i) => void rejected.push(i) });
+    await expect(platformOnly.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask })).rejects.toMatchObject({ code: 'auth' });
+    groq.setValidKeys(null);
+    // 403 is often a per-model permission: the key stays.
+    groq.setScript(() => ({ kind: 'error', status: 403, message: 'model not enabled for this project' }));
+    await expect(scoped.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask })).rejects.toMatchObject({ code: 'auth' });
+    expect(rejected).toHaveLength(1);
+    groq.setScript(defaultScriptRef);
+  });
+
+  it('reports which workspace key served a call', async () => {
+    const gw = tenantGroq('platform-key');
+    const res = await gw.scoped({ groq: { keyId: 'k-7', apiKey: 'tenant-key' } }).complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask });
+    expect(res.keyId).toBe('k-7');
+    expect((await gw.complete({ model: 'groq/llama-3.3-70b-versatile', messages: ask })).keyId).toBeUndefined();
+  });
+});
+
+describe('call guard (spending limits)', () => {
+  beforeEach(() => {
+    groq.keys.length = 0;
+  });
+
+  it('a refused model is skipped and the chain falls back, without spending a request on it', async () => {
+    const seen: Array<{ provider: string; keyId?: string }> = [];
+    const scoped = gateway().scoped(
+      { groq: { keyId: 'over-budget', apiKey: 'tenant-key' } },
+      {
+        guard: async (t) => {
+          seen.push({ provider: t.provider, ...(t.keyId ? { keyId: t.keyId } : {}) });
+          return t.keyId === 'over-budget' ? new ModelError('spend_limit', 'key budget reached', { retryable: false }) : undefined;
+        },
+      },
+    );
+    const events = await collect(scoped.stream({ model: 'groq/llama-3.3-70b-versatile', fallbacks: ['qwen/qwen3:8b'], messages: user }));
+    const done = events.find((e) => e.type === 'done');
+    expect(done?.type === 'done' && done.response.ref).toBe('qwen/qwen3:8b');
+    expect(events).toContainEqual(expect.objectContaining({ type: 'fallback', reason: 'key budget reached' }));
+    expect(seen).toEqual([{ provider: 'groq', keyId: 'over-budget' }, { provider: 'qwen' }]);
+    expect(groq.requests).toHaveLength(0);
+  });
+
+  it('when every model is refused the call fails with the guard error', async () => {
+    const scoped = gateway().scoped({}, { guard: async () => new ModelError('spend_limit', 'monthly limit reached', { retryable: false }) });
+    await expect(scoped.complete({ model: 'qwen/qwen3:8b', fallbacks: ['groq/llama-3.3-70b-versatile'], messages: user })).rejects.toMatchObject({
+      code: 'spend_limit',
+      message: 'monthly limit reached',
+    });
+    expect(qwen.requests).toHaveLength(0);
   });
 });

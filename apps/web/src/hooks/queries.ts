@@ -17,6 +17,10 @@ export const keys = {
   agents: ['agents'] as const,
   settings: ['settings'] as const,
   apiKeys: ['api-keys'] as const,
+  providerKeys: ['provider-keys'] as const,
+  budget: ['budget'] as const,
+  webhooks: ['webhooks'] as const,
+  webhookDeliveries: ['webhook-deliveries'] as const,
   audit: ['audit'] as const,
 };
 

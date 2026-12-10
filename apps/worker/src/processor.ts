@@ -2,7 +2,7 @@ import type { Pool } from '@neuroflow/db';
 import type { ChatMessage } from '@neuroflow/contracts';
 import { RunEventEmitter, type RunJobData, type Redis } from '@neuroflow/bus';
 import { conversationsRepo, messagesRepo, runEventsRepo, runsRepo, workspaceRepo } from '@neuroflow/db';
-import { runtimeMetrics, withExtractedContext, withSpan, type Logger } from '@neuroflow/observability';
+import { runtimeMetrics, withExtractedContext, withSpan, type ErrorReporter, type Logger } from '@neuroflow/observability';
 import {
   RunCancelledError,
   selectForSummary,
@@ -29,7 +29,15 @@ export type ProcessorDeps = {
   logger: Logger;
   /** Aborted when the worker is shutting down (distinct from user cancellation). */
   shutdownSignal: AbortSignal;
+  errors?: ErrorReporter;
 };
+
+/**
+ * Run failures someone has to act on. Timeouts, provider rate limits and outages, budgets and
+ * empty answers are expected under load (retries, fallbacks and the circuit breaker handle them)
+ * and are visible in metrics instead.
+ */
+export const REPORTED_RUN_ERRORS = new Set(['internal', 'code_workspace_unavailable', 'model_auth', 'model_bad_request', 'model_model_not_found', 'model_provider_error']);
 
 /**
  * Executes one run end-to-end. Orchestration failures are persisted as run failures (and not
@@ -58,6 +66,7 @@ async function processInner(job: RunJobData, deps: ProcessorDeps): Promise<void>
     runId: job.runId,
     startSeq: await runEventsRepo.maxSeq(pool, job.runId),
     onError: (err) => log.error({ err }, 'failed to persist/publish run event'),
+    onPersisted: (event) => runtime.webhooks.fromRunEvent(job.workspaceId, event),
   });
 
   const run = await runsRepo.markStarted(pool, job.runId);
@@ -73,8 +82,9 @@ async function processInner(job: RunJobData, deps: ProcessorDeps): Promise<void>
   const queueLatencyMs = Math.max(0, Date.now() - job.enqueuedAt);
   runtimeMetrics.queueLatency.record(queueLatencyMs);
   if (run.attempt > 1) {
-    // Recovered after a worker crash/shutdown: the previous partial answer is discarded.
-    emitter.emit('response.reset', { reason: 'Execution restarted after a worker interruption' });
+    // Recovered after a worker crash/shutdown: the run resumes from its checkpoints; the answer is
+    // streamed again from the start (replayed steps first), so clients reset what they showed.
+    emitter.emit('response.reset', { reason: 'Execution resumed after a worker interruption' });
   }
   emitter.emit('run.started', { attempt: run.attempt, queueLatencyMs });
   log.info({ attempt: run.attempt, queueLatencyMs }, 'run started');
@@ -104,7 +114,10 @@ async function processInner(job: RunJobData, deps: ProcessorDeps): Promise<void>
     const codeContext = wc
       ? await prepareCodeRun({ pool, code: runtime.code, runId: run.id, workspaceId: run.workspaceId, wc, emit: (t, d) => emitter.emit(t, d) })
       : undefined;
+    // The run calls models with the workspace's own keys when it has them (BYOK).
+    const gateway = await runtime.gatewayFor(run.workspaceId);
     const outcome = await runtime.orchestrator.execute({
+      gateway,
       context: {
         ...(settings?.instructions ? { workspaceInstructions: settings.instructions } : {}),
         ...(summary?.summary ? { conversationSummary: summary.summary } : {}),
@@ -116,7 +129,9 @@ async function processInner(job: RunJobData, deps: ProcessorDeps): Promise<void>
         userId: run.userId,
         conversationId: run.conversationId,
         mode: run.mode,
+        attempt: run.attempt,
       },
+      ...(run.attempt > 1 && run.executionPlan ? { plan: run.executionPlan } : {}),
       request: run.request,
       history,
       scopes: run.scopes,
@@ -183,6 +198,9 @@ async function processInner(job: RunJobData, deps: ProcessorDeps): Promise<void>
       emitter.emit('run.failed', { error });
       runtimeMetrics.runsTotal.add(1, { status: 'failed' });
       log.warn({ err: cause, code: error.code, stage: error.stage }, 'run failed');
+      if (REPORTED_RUN_ERRORS.has(error.code)) {
+        deps.errors?.capture(cause, { tags: { kind: 'run_failed', code: error.code, stage: error.stage ?? 'unknown' }, extra: { runId: run.id } });
+      }
     }
   } finally {
     clearInterval(poll);
@@ -214,7 +232,9 @@ export async function refreshSummary(
   const unsummarized = await messagesRepo.listAfter(deps.pool, conversationId, current?.uptoPosition ?? null);
   const fold = selectForSummary(unsummarized);
   if (!fold?.length) return false;
-  const gateway = deps.runtime.gateway;
+  // Summaries are model calls too: they use the conversation's workspace keys.
+  const owner = (await deps.pool.query('SELECT workspace_id FROM conversations WHERE id = $1', [conversationId])).rows[0];
+  const gateway = owner ? await deps.runtime.gatewayFor(owner.workspace_id as string) : deps.runtime.gateway;
   const model = summaryModel(gateway.listModels(), gateway.defaultModel());
   if (!model) return false;
   const summary = await summarizeConversation(gateway, {

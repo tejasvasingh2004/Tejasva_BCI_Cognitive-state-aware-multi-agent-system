@@ -2,7 +2,8 @@ import type { ChatMessage, ToolCall } from '@neuroflow/contracts';
 import { ModelError, httpStatusToError, isAbortError } from './errors';
 import { readSseData } from './sse';
 import { ThinkFilter } from './think-filter';
-import type { FinishReason, ProviderEvent, ProviderRequest } from './types';
+import { parseResetDuration } from './adaptive-limit';
+import type { FinishReason, ProviderEvent, ProviderRequest, CredentialCheck } from './types';
 
 /**
  * Shared transport for providers that speak the OpenAI Chat Completions wire protocol
@@ -27,12 +28,18 @@ type WireChunk = {
     delta?: { content?: string | null; tool_calls?: WireToolCallDelta[] };
     finish_reason?: string | null;
   }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null;
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } } | null;
   error?: { message?: string };
 };
 
 export function toWireMessages(messages: ChatMessage[]): unknown[] {
-  return messages.map((m) => {
+  // Leading system messages (stable core, then volatile tail) are joined so every provider gets one
+  // system message whose unchanged beginning its prompt cache can reuse.
+  let lead = 0;
+  while (messages[lead]?.role === 'system') lead++;
+  const merged: ChatMessage[] =
+    lead > 1 ? [{ role: 'system', content: messages.slice(0, lead).map((m) => m.content).filter(Boolean).join('\n\n') }, ...messages.slice(lead)] : messages;
+  return merged.map((m) => {
     if (m.role === 'tool') return { role: 'tool', content: m.content, tool_call_id: m.toolCallId };
     if (m.role === 'assistant' && m.toolCalls?.length) {
       return {
@@ -97,6 +104,9 @@ export async function* streamOpenAICompatible(
     throw httpStatusToError(res.status, text, res.headers.get('retry-after'));
   }
 
+  const limits = rateLimitHeaders(res.headers);
+  if (limits) yield limits;
+
   const think = new ThinkFilter();
   const toolParts = new Map<number, { id: string; name: string; args: string }>();
   let finish: FinishReason | undefined;
@@ -147,6 +157,7 @@ export async function* streamOpenAICompatible(
           promptTokens: chunk.usage.prompt_tokens ?? 0,
           completionTokens: chunk.usage.completion_tokens ?? 0,
           totalTokens: chunk.usage.total_tokens ?? 0,
+          ...(chunk.usage.prompt_tokens_details?.cached_tokens ? { cachedPromptTokens: chunk.usage.prompt_tokens_details.cached_tokens } : {}),
         },
       };
     }
@@ -166,6 +177,23 @@ export async function* streamOpenAICompatible(
   yield { type: 'finish', reason: calls.length > 0 ? 'tool_calls' : (finish ?? 'unknown') };
 }
 
+/** OpenAI-style `x-ratelimit-*` headers (OpenAI, Groq, Together, …), when the provider sends them. */
+export function rateLimitHeaders(h: Headers): Extract<ProviderEvent, { type: 'ratelimit' }> | undefined {
+  const num = (name: string) => {
+    const v = h.get(name);
+    return v === null || v === '' || !Number.isFinite(Number(v)) ? undefined : Number(v);
+  };
+  const ev = {
+    type: 'ratelimit' as const,
+    remainingRequests: num('x-ratelimit-remaining-requests'),
+    remainingTokens: num('x-ratelimit-remaining-tokens'),
+    resetRequestsMs: parseResetDuration(h.get('x-ratelimit-reset-requests')),
+    resetTokensMs: parseResetDuration(h.get('x-ratelimit-reset-tokens')),
+  };
+  if (ev.remainingRequests === undefined && ev.remainingTokens === undefined) return undefined;
+  return Object.fromEntries(Object.entries(ev).filter(([, v]) => v !== undefined)) as typeof ev;
+}
+
 function normalizeFinish(reason: string): FinishReason {
   switch (reason) {
     case 'stop':
@@ -181,6 +209,8 @@ function normalizeFinish(reason: string): FinishReason {
 }
 
 /** Lightweight reachability probe against `GET {baseUrl}/models`. */
+const PROBE_TIMEOUT_MS = 10_000;
+
 export async function probeOpenAICompatible(
   opts: OpenAICompatibleOptions,
   signal?: AbortSignal,
@@ -188,11 +218,35 @@ export async function probeOpenAICompatible(
   try {
     const res = await (opts.fetchImpl ?? fetch)(`${opts.baseUrl.replace(/\/$/, '')}/models`, {
       headers: opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {},
-      signal: signal ?? AbortSignal.timeout(3000),
+      // A slow link can take several seconds for /models; too short a timeout marks a working provider down.
+      signal: signal ?? AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Checks an API key with `GET {baseUrl}/models`: accepted, rejected by the provider (401/403), or
+ * not checkable right now. The key is never echoed in the result.
+ */
+export async function verifyOpenAICompatibleKey(
+  opts: OpenAICompatibleOptions,
+  signal?: AbortSignal,
+  /** An authenticated endpoint to ask; `/models` unless the provider lists models without a key. */
+  path = '/models',
+): Promise<CredentialCheck> {
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(`${opts.baseUrl.replace(/\/$/, '')}${path}`, {
+      headers: { authorization: `Bearer ${opts.apiKey ?? ''}`, ...opts.headers },
+      signal: signal ?? AbortSignal.timeout(10_000),
+    });
+    if (res.ok) return { ok: true };
+    if (res.status === 401 || res.status === 403) return { ok: false, reason: 'rejected', message: 'The provider rejected this key' };
+    return { ok: false, reason: 'unreachable', message: `The provider answered HTTP ${res.status}; try again later` };
+  } catch {
+    return { ok: false, reason: 'unreachable', message: 'The provider could not be reached; try again later' };
   }
 }
 

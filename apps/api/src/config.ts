@@ -42,6 +42,38 @@ const Env = z.object({
   GITHUB_OAUTH_URL: z.string().default('https://github.com'),
   /** Public URL of the web app (OAuth redirects). Defaults to the first CORS origin. */
   PUBLIC_WEB_URL: z.string().optional(),
+  /** `disabled`: models are served only with workspaces' own provider keys (BYOK). */
+  PLATFORM_MODEL_KEYS: z.enum(['enabled', 'disabled']).default('enabled'),
+  /** Key-encryption key for workspace provider keys: local (SECRETS_KEY), aws-kms, vault or gcp-kms. Same on API and worker. */
+  /** Webhooks may target http and private/loopback addresses: local development and tests only. */
+  WEBHOOK_ALLOW_PRIVATE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  /** Gateway mode on /v1/chat/completions (single model calls served by the API without the queue). */
+  GATEWAY_FAST_PATH: z.enum(['enabled', 'disabled']).default('enabled'),
+  KEK_PROVIDER: z.enum(['local', 'aws-kms', 'vault', 'gcp-kms']).default('local'),
+  GCP_KMS_KEY_NAME: z.string().optional(),
+  GCP_KMS_ENDPOINT: z.string().optional(),
+  GCP_KMS_CREDENTIALS_JSON: z.string().optional(),
+  GOOGLE_APPLICATION_CREDENTIALS: z.string().optional(),
+
+  AWS_KMS_KEY_ID: z.string().optional(),
+  AWS_REGION: z.string().optional(),
+  AWS_KMS_ENDPOINT: z.string().optional(),
+  VAULT_ADDR: z.string().optional(),
+  VAULT_TOKEN: z.string().optional(),
+  VAULT_TRANSIT_KEY: z.string().optional(),
+  VAULT_TRANSIT_MOUNT: z.string().optional(),
+  VAULT_NAMESPACE: z.string().optional(),
+  // ---- Operations ----
+  /** Error tracking: a Sentry-compatible DSN. Unset = disabled. */
+  SENTRY_DSN: z.string().optional(),
+  SENTRY_ENVIRONMENT: z.string().optional(),
+  /** Release reported with errors (defaults to the commit the platform deployed). */
+  RELEASE: z.string().optional(),
+  /** /status reports "degraded" when a job has waited longer than this to start. */
+  STATUS_MAX_QUEUE_AGE_S: z.coerce.number().int().positive().default(300),
 });
 
 export type ApiConfig = z.infer<typeof Env>;

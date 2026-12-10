@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   addUsage,
   type ChatMessage,
@@ -9,7 +9,7 @@ import {
   type ToolCall,
   type Usage,
 } from '@neuroflow/contracts';
-import { ModelError, type FinishReason, type ModelResponse, type ToolChoice } from '@neuroflow/models';
+import { ModelError, type FinishReason, type ModelMessage, type ModelResponse, type ToolChoice } from '@neuroflow/models';
 import { runtimeMetrics, withSpan } from '@neuroflow/observability';
 import { toolResultContent, type EmitFn } from '@neuroflow/tools';
 import { outputContractInstructions, type AgentCatalog, type AgentDefinition } from './agents/definitions';
@@ -125,7 +125,28 @@ export type RunContext = {
   code?: CodeRunState;
   /** Client-defined tool calls returned to the API client (direct strategy only). */
   clientToolCalls?: ToolCall[];
+  /** Durable steps: checkpoints loaded on a resumed attempt (empty on the first). */
+  steps: Map<string, unknown>;
+  /** How many times each step hash was requested in this attempt (identical prompts get distinct keys). */
+  stepOccurrences: Map<string, number>;
+  /** A later attempt of an interrupted run. */
+  resumed: boolean;
 };
+
+/**
+ * Content-addressed key of a model call: role, messages, tools and output format, plus how many
+ * identical calls came before it. The same execution path produces the same keys on every attempt,
+ * also under parallel strategies.
+ */
+export function stepKeyFor(ctx: Pick<RunContext, 'stepOccurrences'>, opts: { role: string; messages: unknown; tools?: Array<{ name: string }>; responseFormat?: string }): string {
+  const hash = createHash('sha256')
+    .update(JSON.stringify([opts.role, opts.messages, (opts.tools ?? []).map((t) => t.name), opts.responseFormat ?? 'text']))
+    .digest('hex')
+    .slice(0, 32);
+  const n = (ctx.stepOccurrences.get(hash) ?? 0) + 1;
+  ctx.stepOccurrences.set(hash, n);
+  return `model:${hash}#${n}`;
+}
 
 export type CodeRunState = {
   filesModified: number;
@@ -214,6 +235,29 @@ export async function callModel(ctx: RunContext, opts: ModelCallOptions): Promis
   const started = Date.now();
   let current = model;
   let announced = false;
+  const stepKey = stepKeyFor(ctx, { role: opts.role, messages: opts.messages, ...(opts.tools ? { tools: opts.tools } : {}), ...(opts.responseFormat ? { responseFormat: opts.responseFormat } : {}) });
+
+  // Resumed run: a call that completed in an earlier attempt is replayed from its checkpoint.
+  const saved = ctx.steps.get(stepKey) as ModelResponse | undefined;
+  if (saved) {
+    ctx.emit('model.started', { callId, role: opts.role, provider: saved.provider, model: saved.ref, ...(opts.agentExecutionId ? { agentExecutionId: opts.agentExecutionId } : {}) });
+    if (opts.streamToUser && saved.text) ctx.response.write(saved.text);
+    ctx.usage.total = addUsage(ctx.usage.total, saved.usage);
+    ctx.budget.addCost(saved.usage);
+    ctx.emit('model.completed', {
+      callId,
+      provider: saved.provider,
+      model: saved.ref,
+      status: 'completed',
+      latencyMs: 0,
+      attempts: 0,
+      finishReason: saved.finishReason,
+      ...(saved.usage ? { usage: saved.usage } : {}),
+      resumed: true,
+    });
+    if (opts.streamToUser) ctx.lastFinishReason = saved.finishReason;
+    return saved;
+  }
 
   return withSpan('model.call', { 'model.role': opts.role, 'model.requested': model }, async (span) => {
     try {
@@ -228,6 +272,7 @@ export async function callModel(ctx: RunContext, opts: ModelCallOptions): Promis
         temperature: ctx.temperature,
         maxOutputTokens: opts.maxOutputTokens ?? ctx.maxOutputTokens,
         responseFormat: opts.responseFormat,
+        ...(ctx.request.hedgeAfterMs ? { hedge: { afterMs: ctx.request.hedgeAfterMs } } : {}),
         signal: ctx.signal,
       })) {
         switch (ev.type) {
@@ -251,9 +296,12 @@ export async function callModel(ctx: RunContext, opts: ModelCallOptions): Promis
           case 'throttled':
             ctx.emit('model.throttled', { callId, provider: ev.provider, waitMs: ev.waitMs, reason: ev.reason });
             break;
+          case 'hedge':
+            ctx.emit('model.hedged', { callId, from: ev.from, to: ev.to, afterMs: ev.afterMs });
+            break;
           case 'fallback':
             runtimeMetrics.modelFallbacks.add(1, { from: ev.from, to: ev.to });
-            ctx.emit('model.fallback', { callId, from: ev.from, to: ev.to, reason: ev.reason });
+            ctx.emit('model.fallback', { callId, from: ev.from, to: ev.to, reason: ev.reason, ...(ev.sameModel ? { sameModel: true } : {}) });
             break;
           case 'delta':
             if (opts.streamToUser) ctx.response.write(ev.text);
@@ -300,7 +348,10 @@ export async function callModel(ctx: RunContext, opts: ModelCallOptions): Promis
         attempts: response.attempts,
         fallbackFrom: response.fallbackFrom,
         finishReason: response.finishReason,
+        ...(response.keyId ? { providerKeyId: response.keyId } : {}),
       });
+      // Checkpoint: a resumed attempt replays this instead of calling the model again.
+      if (ctx.deps.store.saveStep) await ctx.deps.store.saveStep(ctx.run.id, stepKey, 'model', response).catch(() => {});
       if (opts.streamToUser) ctx.lastFinishReason = response.finishReason;
       return response;
     } catch (err) {
@@ -381,7 +432,7 @@ export async function runAgent(ctx: RunContext, opts: AgentRunOptions): Promise<
   const toolSpecs = ctx.deps.tools.registry.specs(allowed);
   const toolSpecTokens = toolSpecs.length ? estimateTokens(JSON.stringify(toolSpecs)) : 0;
   let compactedSoFar = 0;
-  const scratch: ChatMessage[] = [];
+  const scratch: ModelMessage[] = [];
   let toolCallsUsed = 0;
   let iterations = 0;
   let text = '';
@@ -399,6 +450,7 @@ export async function runAgent(ctx: RunContext, opts: AgentRunOptions): Promise<
         if (toolSpecs.length > 0 && (!toolsLeft || (lastIteration && iterations > 1))) ctx.toolLimitHit = true;
         const { messages, report } = buildContext({
           plan: ctx.plan,
+          model,
           instructions: opts.agent.instructions,
           history: ctx.history,
           taskMessages: opts.notes,
@@ -427,17 +479,21 @@ export async function runAgent(ctx: RunContext, opts: AgentRunOptions): Promise<
           break;
         }
 
-        scratch.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls });
+        // Provider state (e.g. Claude's thinking signatures) goes back unchanged on the next call.
+        scratch.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls, ...(res.providerState ? { providerState: res.providerState } : {}) });
         const remaining = ctx.plan.toolPolicy.maxToolCalls - toolCallsUsed;
         if (res.toolCalls.length > remaining) ctx.toolLimitHit = true;
+        const admitted: ToolCall[] = [];
         for (const call of res.toolCalls.slice(0, remaining)) {
           if (!ctx.budget.tryConsumeToolCall()) {
             ctx.toolLimitHit = true;
             break;
           }
-          toolCallsUsed++;
-          ctx.stage = `tool:${call.name}`;
-          const result = await ctx.deps.tools.execute(call, {
+          admitted.push(call);
+        }
+        toolCallsUsed += admitted.length;
+        const runTool = (call: ToolCall) =>
+          ctx.deps.tools.execute(call, {
             runId: ctx.run.id,
             workspaceId: ctx.run.workspaceId,
             userId: ctx.run.userId,
@@ -447,19 +503,28 @@ export async function runAgent(ctx: RunContext, opts: AgentRunOptions): Promise<
             allowedTools: allowed,
             agentExecutionId,
             ...(ctx.request.workspaceContext ? { workspaceContext: ctx.request.workspaceContext } : {}),
+            ...(ctx.resumed ? { resumed: true } : {}),
           });
-          if (result.status === 'cancelled') {
-            throwIfCancelled(ctx.signal);
-            throw new RunCancelledError();
+        // Independent read-only calls of one model turn run concurrently; anything with side effects
+        // or an approval runs alone, in the order the model asked. Results keep the model's order.
+        for (const batch of toolBatches(admitted, (name) => ctx.deps.tools.registry.get(name))) {
+          ctx.stage = `tool:${batch.map((c) => c.name).join(',')}`;
+          const results = await mapLimit(batch, PARALLEL_TOOL_LIMIT, runTool);
+          for (const [i, result] of results.entries()) {
+            const call = batch[i]!;
+            if (result.status === 'cancelled') {
+              throwIfCancelled(ctx.signal);
+              throw new RunCancelledError();
+            }
+            if (result.status !== 'success') ctx.toolFailures++;
+            ctx.trajectory.push({
+              tool: call.name,
+              status: result.status,
+              argsKey: call.name + ':' + call.arguments.replace(/\s+/g, ''),
+              ...(result.error ? { errorCode: result.error.code } : {}),
+            });
+            scratch.push({ role: 'tool', content: toolResultContent(result), toolCallId: call.id, name: call.name });
           }
-          if (result.status !== 'success') ctx.toolFailures++;
-          ctx.trajectory.push({
-            tool: call.name,
-            status: result.status,
-            argsKey: call.name + ':' + call.arguments.replace(/s+/g, ''),
-            ...(result.error ? { errorCode: result.error.code } : {}),
-          });
-          scratch.push({ role: 'tool', content: toolResultContent(result), toolCallId: call.id, name: call.name });
         }
         skipUnansweredCalls(res.toolCalls, scratch);
         ctx.stage = `agent:${opts.agent.id}`;
@@ -491,8 +556,48 @@ export async function runAgent(ctx: RunContext, opts: AgentRunOptions): Promise<
   });
 }
 
+/** Read-only tool calls of one model turn that may run at the same time. */
+export const PARALLEL_TOOL_LIMIT = 4;
+
+/**
+ * Splits one model turn's tool calls into batches executed in order: consecutive calls to tools
+ * without side effects or approvals share a batch (run concurrently); every other call is a batch
+ * of its own. Unknown tools run alone (the runtime rejects them).
+ */
+export function toolBatches(calls: ToolCall[], lookup: (name: string) => { sideEffects: boolean; requiresApproval: boolean; prepare?: unknown } | undefined): ToolCall[][] {
+  const batches: ToolCall[][] = [];
+  let group: ToolCall[] = [];
+  for (const call of calls) {
+    const def = lookup(call.name);
+    const concurrent = Boolean(def && !def.sideEffects && !def.requiresApproval && !def.prepare);
+    if (concurrent) {
+      group.push(call);
+      continue;
+    }
+    if (group.length) batches.push(group);
+    group = [];
+    batches.push([call]);
+  }
+  if (group.length) batches.push(group);
+  return batches;
+}
+
+/** Maps with at most `limit` promises in flight, preserving input order in the result. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
 /** Every tool call the model made must have a tool message, even if skipped by limits. */
-function skipUnansweredCalls(calls: ToolCall[], scratch: ChatMessage[]) {
+function skipUnansweredCalls(calls: ToolCall[], scratch: ModelMessage[]) {
   const answered = new Set(scratch.filter((m) => m.role === 'tool').map((m) => m.toolCallId));
   for (const c of calls) {
     if (!answered.has(c.id)) {
