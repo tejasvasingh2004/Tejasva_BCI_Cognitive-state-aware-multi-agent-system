@@ -209,6 +209,8 @@ function normalizeFinish(reason: string): FinishReason {
 }
 
 /** Lightweight reachability probe against `GET {baseUrl}/models`. */
+const PROBE_TIMEOUT_MS = 10_000;
+
 export async function probeOpenAICompatible(
   opts: OpenAICompatibleOptions,
   signal?: AbortSignal,
@@ -216,7 +218,8 @@ export async function probeOpenAICompatible(
   try {
     const res = await (opts.fetchImpl ?? fetch)(`${opts.baseUrl.replace(/\/$/, '')}/models`, {
       headers: opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {},
-      signal: signal ?? AbortSignal.timeout(3000),
+      // A slow link can take several seconds for /models; too short a timeout marks a working provider down.
+      signal: signal ?? AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
     return res.ok;
   } catch {
