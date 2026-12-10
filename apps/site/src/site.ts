@@ -1,5 +1,13 @@
-/** Where the product lives. The site only links to it; it never talks to the API. */
-export const APP_URL = ((import.meta.env.VITE_APP_URL as string | undefined) ?? 'http://localhost:5173').replace(/\/$/, '');
+/** The hosted web app, used by production builds when VITE_APP_URL is not set. */
+const HOSTED_APP_URL = 'https://tejasva-bci-cognitive-state-aware-m-plum.vercel.app';
+
+/**
+ * Where the product lives. The site only links to it; it never talks to the API.
+ * VITE_APP_URL wins (self-hosting); otherwise dev links to the local web app and builds to the hosted one.
+ */
+export const APP_URL = (
+  (import.meta.env.VITE_APP_URL as string | undefined)?.trim() || (import.meta.env.DEV ? 'http://localhost:5173' : HOSTED_APP_URL)
+).replace(/\/$/, '');
 export const REPO_URL = 'https://github.com/tejasvasingh2004/Tejasva_BCI_Cognitive-state-aware-multi-agent-system';
 
 export type RouteMeta = { title: string; description: string };
