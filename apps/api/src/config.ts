@@ -5,7 +5,7 @@ const DEV_REDIS_URL = 'redis://127.0.0.1:6380';
 
 const Env = z.object({
   NODE_ENV: z.string().default('development'),
-  HOST: z.string().default('127.0.0.1'),
+  HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().default(8080),
   DATABASE_URL: z.string().default(DEV_DATABASE_URL),
   REDIS_URL: z.string().default(DEV_REDIS_URL),
