@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { ApiKeyInfo, Me, WorkspaceRole } from '@neuroflow/contracts';
-import type { Queryable } from './client';
+import { withTransaction, type Pool, type Queryable } from './client';
 
 export function hashApiKey(key: string): string {
   return createHash('sha256').update(key).digest('hex');
@@ -188,4 +188,85 @@ export const authRepo = {
     ]);
     return { userId, workspaceId };
   },
+
+  /**
+   * Self sign-up with email + password: the user and their own workspace, in one transaction.
+   * Returns null when the email already has an account.
+   */
+  async signUpWithPassword(
+    pool: Pool,
+    input: { email: string; password: string; displayName: string },
+  ): Promise<{ userId: string; workspaceId: string } | null> {
+    const passwordHash = await hashPassword(input.password);
+    return withTransaction(pool, async (tx) => {
+      const { rows } = await tx.query(
+        `INSERT INTO users (email, display_name, password_hash, signup_method) VALUES ($1, $2, $3, 'password')
+         ON CONFLICT (email) DO NOTHING RETURNING id`,
+        [input.email.toLowerCase(), input.displayName, passwordHash],
+      );
+      if (!rows[0]) return null;
+      const userId: string = rows[0].id;
+      return { userId, workspaceId: await createOwnedWorkspace(tx, userId, `${input.displayName}'s workspace`) };
+    });
+  },
+
+  /**
+   * Google sign-in; Google has verified `email`. Matches the Google account first, then the email:
+   * an existing account with that email is linked to the Google account. A self-signed-up password
+   * account (its email was never verified) loses its password when linked, so someone who registered
+   * the address before its owner keeps no way in. A new account is created only with `allowCreate`.
+   */
+  async signInWithGoogle(
+    pool: Pool,
+    input: { sub: string; email: string; displayName: string; allowCreate: boolean },
+  ): Promise<
+    | { status: 'ok'; userId: string; workspaceId: string; created: boolean }
+    | { status: 'signup_closed' }
+    | { status: 'linked_elsewhere' }
+  > {
+    const email = input.email.toLowerCase();
+    return withTransaction(pool, async (tx) => {
+      const bySub = await tx.query('SELECT id FROM users WHERE google_sub = $1', [input.sub]);
+      if (bySub.rows[0]) {
+        const userId: string = bySub.rows[0].id;
+        return { status: 'ok' as const, userId, workspaceId: await primaryWorkspace(tx, userId, input.displayName), created: false };
+      }
+      const byEmail = await tx.query('SELECT id, google_sub FROM users WHERE email = $1 FOR UPDATE', [email]);
+      const existing = byEmail.rows[0];
+      if (existing) {
+        if (existing.google_sub) return { status: 'linked_elsewhere' as const };
+        await tx.query(
+          `UPDATE users SET google_sub = $2,
+                  password_hash = CASE WHEN signup_method = 'password' THEN NULL ELSE password_hash END,
+                  signup_method = CASE WHEN signup_method = 'password' THEN 'google' ELSE signup_method END
+            WHERE id = $1`,
+          [existing.id, input.sub],
+        );
+        return { status: 'ok' as const, userId: existing.id, workspaceId: await primaryWorkspace(tx, existing.id, input.displayName), created: false };
+      }
+      if (!input.allowCreate) return { status: 'signup_closed' as const };
+      const { rows } = await tx.query(
+        `INSERT INTO users (email, display_name, google_sub, signup_method) VALUES ($1, $2, $3, 'google') RETURNING id`,
+        [email, input.displayName, input.sub],
+      );
+      const userId: string = rows[0].id;
+      return { status: 'ok' as const, userId, workspaceId: await createOwnedWorkspace(tx, userId, `${input.displayName}'s workspace`), created: true };
+    });
+  },
 };
+
+async function createOwnedWorkspace(db: Queryable, userId: string, name: string): Promise<string> {
+  const ws = await db.query('INSERT INTO workspaces (name, owner_id) VALUES ($1, $2) RETURNING id', [name, userId]);
+  const workspaceId: string = ws.rows[0].id;
+  await db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, [workspaceId, userId]);
+  return workspaceId;
+}
+
+/** The workspace a user signs in to (owned first, then oldest membership); creates one if they have none. */
+async function primaryWorkspace(db: Queryable, userId: string, displayName: string): Promise<string> {
+  const { rows } = await db.query(
+    `SELECT workspace_id FROM workspace_members WHERE user_id = $1 ORDER BY (role = 'owner') DESC, created_at LIMIT 1`,
+    [userId],
+  );
+  return rows[0]?.workspace_id ?? createOwnedWorkspace(db, userId, `${displayName}'s workspace`);
+}

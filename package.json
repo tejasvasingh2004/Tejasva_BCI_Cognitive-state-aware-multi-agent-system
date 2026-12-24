@@ -24,6 +24,7 @@
     "test": "turbo run test",
     "test:integration": "pnpm --filter @neuroflow/api test:integration",
     "test:e2e": "pnpm --filter @neuroflow/web test:e2e",
+    "screenshots": "pnpm --filter @neuroflow/web screenshots",
     "lint": "eslint .",
     "format": "prettier --write .",
     "db:migrate": "pnpm --filter @neuroflow/db migrate",

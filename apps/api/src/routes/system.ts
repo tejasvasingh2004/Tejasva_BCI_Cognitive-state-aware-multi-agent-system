@@ -1,8 +1,11 @@
-import type { FastifyInstance } from 'fastify';
+import { randomBytes } from 'node:crypto';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { z } from 'zod';
 import { liveWorkers, pingRedis } from '@neuroflow/bus';
 import { authRepo, DEV_USER, pingDb, seedDev } from '@neuroflow/db';
-import { LoginBody } from '@neuroflow/contracts';
+import { LoginBody, SignupBody, type AuthConfig } from '@neuroflow/contracts';
 import { audit } from '../audit';
+import { fetchGoogleProfile, googleAuthorizeUrl, type GoogleOAuthConfig } from '../google';
 import {
   clearSession,
   requirePrincipal,
@@ -13,6 +16,10 @@ import {
 } from '../auth';
 import type { AppDeps } from '../deps';
 import { HttpError, notFound } from '../errors';
+
+const SIGNUPS_PER_HOUR = 5;
+const GOOGLE_STATE_COOKIE = 'nf_google_state';
+const GOOGLE_STATE_TTL_S = 600;
 
 export async function systemRoutes(app: FastifyInstance, deps: AppDeps, authLimiter: AuthFailureLimiter) {
   /** Liveness: the process is up. */
@@ -69,8 +76,86 @@ export async function systemRoutes(app: FastifyInstance, deps: AppDeps, authLimi
       .send({ status, time: new Date().toISOString(), problems, checks: { database: db ? 'ok' : 'error', redis: redis ? 'ok' : 'error', workers, queues, models: modelsAvailable ? 'ok' : 'none_available', modelConcurrency: deps.gateway.adaptiveLimits() } });
   });
 
+  const webUrl = (deps.config.PUBLIC_WEB_URL ?? deps.config.CORS_ORIGINS.split(',')[0]!.trim()).replace(/\/$/, '');
+  const production = deps.config.AUTH_MODE === 'production';
+  const signupOpen = production && deps.config.SIGNUP === 'open';
+  const google: GoogleOAuthConfig | null =
+    production && deps.config.GOOGLE_OAUTH_CLIENT_ID && deps.config.GOOGLE_OAUTH_CLIENT_SECRET
+      ? {
+          clientId: deps.config.GOOGLE_OAUTH_CLIENT_ID,
+          clientSecret: deps.config.GOOGLE_OAUTH_CLIENT_SECRET,
+          authUrl: deps.config.GOOGLE_AUTH_URL,
+          tokenUrl: deps.config.GOOGLE_TOKEN_URL,
+          userinfoUrl: deps.config.GOOGLE_USERINFO_URL,
+        }
+      : null;
+  // The browser reaches the API through the web app's /api proxy, so Google returns there.
+  const googleRedirectUri = `${webUrl}/api/v1/auth/google/callback`;
+  const secureCookies = deps.config.NODE_ENV === 'production';
+  const startSession = (reply: FastifyReply, ids: { userId: string; workspaceId: string }) =>
+    reply.setCookie(SESSION_COOKIE, sessionCookieValue(ids.userId, ids.workspaceId), sessionCookieOptions(secureCookies));
+
   /** Public: tells the web app which sign-in experience to show. */
-  app.get('/v1/auth/config', async () => ({ authMode: deps.config.AUTH_MODE }));
+  app.get('/v1/auth/config', async (): Promise<AuthConfig> => ({ authMode: deps.config.AUTH_MODE, signup: signupOpen, google: Boolean(google) }));
+
+  /** Self-service account (email + password) with its own workspace on the free plan. */
+  app.post('/v1/auth/signup', async (req, reply) => {
+    if (!signupOpen) throw notFound('Route');
+    // At most SIGNUPS_PER_HOUR new accounts per client address, so one person cannot mass-create accounts.
+    const key = `nf:signup:${req.ip}`;
+    const attempts = await deps.redis.incr(key);
+    if (attempts === 1) await deps.redis.expire(key, 3600);
+    if (attempts > SIGNUPS_PER_HOUR) throw new HttpError('rate_limited', 'Too many sign-ups from this network. Try again later.', undefined, true);
+    const parsed = SignupBody.safeParse(req.body);
+    if (!parsed.success) throw new HttpError('bad_request', parsed.error.issues[0]?.message ?? 'Check the form and try again.');
+    const { name, email, password } = parsed.data;
+    const ids = await authRepo.signUpWithPassword(deps.pool, { email, password, displayName: name });
+    if (!ids) throw new HttpError('conflict', 'An account with this email already exists. Sign in instead.');
+    startSession(reply, ids);
+    void audit(deps, null, { action: 'auth.signup', workspaceId: ids.workspaceId, actorUserId: ids.userId, actorVia: 'password', ip: req.ip });
+    return reply.code(201).send({ ok: true });
+  });
+
+  /** Starts Google sign-in. The state is single-use and bound to this browser (cookie), so a callback link cannot sign someone into another account. */
+  app.get('/v1/auth/google/start', async (_req, reply) => {
+    if (!google) throw notFound('Route');
+    const state = randomBytes(24).toString('base64url');
+    await deps.redis.set(`nf:gauth:${state}`, '1', 'EX', GOOGLE_STATE_TTL_S);
+    reply.setCookie(GOOGLE_STATE_COOKIE, state, { path: '/', httpOnly: true, sameSite: 'lax', secure: secureCookies, signed: true, maxAge: GOOGLE_STATE_TTL_S });
+    return reply.redirect(googleAuthorizeUrl(google, googleRedirectUri, state));
+  });
+
+  app.get('/v1/auth/google/callback', async (req, reply) => {
+    if (!google) throw notFound('Route');
+    const fail = (message: string) => reply.redirect(`${webUrl}/?auth_error=${encodeURIComponent(message)}`);
+    const q = z
+      .object({ code: z.string().min(1).max(2048).optional(), state: z.string().min(10).max(200).optional(), error: z.string().max(200).optional() })
+      .safeParse(req.query);
+    const cookie = req.unsignCookie(req.cookies[GOOGLE_STATE_COOKIE] ?? '');
+    reply.clearCookie(GOOGLE_STATE_COOKIE, { path: '/' });
+    if (!q.success || q.data.error || !q.data.code || !q.data.state) return fail('Google sign-in was cancelled.');
+    const stored = await deps.redis.getdel(`nf:gauth:${q.data.state}`);
+    if (!stored || !cookie.valid || cookie.value !== q.data.state) return fail('Google sign-in expired. Try again.');
+
+    let profile;
+    try {
+      profile = await fetchGoogleProfile(google, q.data.code, googleRedirectUri);
+    } catch (err) {
+      return fail(err instanceof HttpError ? err.message : 'Google sign-in failed. Try again.');
+    }
+    const result = await authRepo.signInWithGoogle(deps.pool, { sub: profile.sub, email: profile.email, displayName: profile.name, allowCreate: signupOpen });
+    if (result.status === 'signup_closed') return fail('No account uses this Google email yet. Ask the administrator for access.');
+    if (result.status === 'linked_elsewhere') return fail('This email is already linked to a different Google account.');
+    startSession(reply, result);
+    void audit(deps, null, {
+      action: result.created ? 'auth.signup' : 'auth.login',
+      workspaceId: result.workspaceId,
+      actorUserId: result.userId,
+      actorVia: 'google',
+      ip: req.ip,
+    });
+    return reply.redirect(`${webUrl}/`);
+  });
 
   /** Email + password sign-in for accounts provisioned with the db CLI (both auth modes). */
   app.post('/v1/auth/login', async (req, reply) => {

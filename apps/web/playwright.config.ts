@@ -5,6 +5,8 @@ const WEB_PORT = 5190;
 
 export default defineConfig({
   testDir: './e2e',
+  // Product screenshots are regenerated on demand (`pnpm screenshots`), not on every test run.
+  testIgnore: ['**/screenshots.spec.ts'],
   timeout: 60_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,

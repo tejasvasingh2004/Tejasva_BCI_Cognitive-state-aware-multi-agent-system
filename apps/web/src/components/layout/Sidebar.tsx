@@ -54,7 +54,7 @@ export function Sidebar({ activeId, onSelect, onNew }: { activeId: string | null
         </Tooltip>
       </div>
 
-      <AppSwitcher className="mt-4 justify-between" />
+      <AppSwitcher fill className="mt-4" />
 
       <Button variant="cta" size="md" className="mt-4 w-full" onClick={onNew} data-testid="new-chat">
         <Plus className="size-4" /> New conversation

@@ -2,6 +2,7 @@ import type {
   AgentSpec,
   ApiError,
   ApiKeyInfo,
+  AuthConfig,
   AuditEvent,
   CreatedApiKey,
   CreateProviderKeyBody,
@@ -91,9 +92,13 @@ export type CognitiveInfo = {
 
 export const api = {
   me: () => request<Me & { authMode: 'dev' | 'production' }>('/v1/me'),
-  authConfig: () => request<{ authMode: 'dev' | 'production' }>('/v1/auth/config'),
+  authConfig: () => request<AuthConfig>('/v1/auth/config'),
   devLogin: () => request<{ ok: true }>('/v1/auth/dev-login', { method: 'POST' }),
   login: (email: string, password: string) => request<{ ok: true }>('/v1/auth/login', { method: 'POST', json: { email, password } }),
+  signup: (name: string, email: string, password: string) =>
+    request<{ ok: true }>('/v1/auth/signup', { method: 'POST', json: { name, email, password } }),
+  /** Full-page navigation target: the API redirects to Google and back. */
+  googleSignInUrl: `${API_BASE}/v1/auth/google/start`,
   logout: () => request<{ ok: true }>('/v1/auth/logout', { method: 'POST' }),
 
   apiKeys: () => request<{ apiKeys: ApiKeyInfo[] }>('/v1/api-keys'),

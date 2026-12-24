@@ -5,7 +5,7 @@ const DEV_REDIS_URL = 'redis://127.0.0.1:6380';
 
 const Env = z.object({
   NODE_ENV: z.string().default('development'),
-  HOST: z.string().default('127.0.0.1'),
+  HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().default(8080),
   DATABASE_URL: z.string().default(DEV_DATABASE_URL),
   REDIS_URL: z.string().default(DEV_REDIS_URL),
@@ -42,6 +42,14 @@ const Env = z.object({
   GITHUB_OAUTH_URL: z.string().default('https://github.com'),
   /** Public URL of the web app (OAuth redirects). Defaults to the first CORS origin. */
   PUBLIC_WEB_URL: z.string().optional(),
+  /** `open`: anyone can create an account (email + password, or Google). `closed`: accounts come from the db CLI. */
+  SIGNUP: z.enum(['open', 'closed']).default('closed'),
+  /** Google OAuth client (optional): enables "Continue with Google". Redirect URI: <PUBLIC_WEB_URL>/api/v1/auth/google/callback */
+  GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_AUTH_URL: z.string().default('https://accounts.google.com/o/oauth2/v2/auth'),
+  GOOGLE_TOKEN_URL: z.string().default('https://oauth2.googleapis.com/token'),
+  GOOGLE_USERINFO_URL: z.string().default('https://openidconnect.googleapis.com/v1/userinfo'),
   /** `disabled`: models are served only with workspaces' own provider keys (BYOK). */
   PLATFORM_MODEL_KEYS: z.enum(['enabled', 'disabled']).default('enabled'),
   /** Key-encryption key for workspace provider keys: local (SECRETS_KEY), aws-kms, vault or gcp-kms. Same on API and worker. */

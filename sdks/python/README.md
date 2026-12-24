@@ -1,7 +1,7 @@
 # neuroflow (Python)
 
 Python client for the NeuroFlow API: start runs, stream their events and answer, approve tool
-calls, and verify webhooks. Standard library only; Python 3.9+.
+calls, and verify webhooks. Standard library only; Python 3.10+.
 
 ```bash
 pip install neuroflow
