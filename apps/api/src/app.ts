@@ -21,7 +21,17 @@ import { githubRoutes } from './routes/github';
 import { systemRoutes } from './routes/system';
 import { workspaceRoutes } from './routes/workspace';
 
-const PUBLIC_ROUTES = new Set(['/health', '/ready', '/v1/auth/dev-login', '/v1/auth/login', '/v1/auth/logout', '/v1/auth/config']);
+const PUBLIC_ROUTES = new Set([
+  '/health',
+  '/ready',
+  '/v1/auth/dev-login',
+  '/v1/auth/login',
+  '/v1/auth/logout',
+  '/v1/auth/config',
+  '/v1/auth/signup',
+  '/v1/auth/google/start',
+  '/v1/auth/google/callback',
+]);
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({

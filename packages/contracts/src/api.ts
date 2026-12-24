@@ -107,6 +107,16 @@ export type LoginBody = z.infer<typeof LoginBody>;
 /** Minimum password policy for locally managed accounts. */
 export const PASSWORD_MIN_LENGTH = 12;
 
+export const SignupBody = z.object({
+  name: z.string().trim().min(1).max(80),
+  email: z.string().trim().email().max(320),
+  password: z.string().min(PASSWORD_MIN_LENGTH, `Use at least ${PASSWORD_MIN_LENGTH} characters`).max(512),
+});
+export type SignupBody = z.infer<typeof SignupBody>;
+
+/** Public: which sign-in options the web app should offer. */
+export type AuthConfig = { authMode: 'dev' | 'production'; signup: boolean; google: boolean };
+
 // ---- API keys ----
 
 export const ApiKeyInfo = z.object({
@@ -171,6 +181,7 @@ export const UpsertAgentBody = AgentSpec.omit({ builtin: true });
 export const AuditAction = z.enum([
   'auth.login',
   'auth.login_failed',
+  'auth.signup',
   'auth.logout',
   'auth.api_key_rejected',
   'api_key.created',

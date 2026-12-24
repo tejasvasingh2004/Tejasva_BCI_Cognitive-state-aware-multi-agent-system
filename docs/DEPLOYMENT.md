@@ -40,6 +40,8 @@ On Railway, connect the repository; `nixpacks.toml` builds with pnpm 9 on Node 2
 | `DATABASE_URL`, `REDIS_URL` | from step 1 |
 | `CORS_ORIGINS` | the web app's URL |
 | `PUBLIC_WEB_URL` | the web app's URL |
+| `SIGNUP` | `closed` (default: accounts only from `pnpm user:create`) or `open` (anyone can sign up with email + password or Google; each new account gets its own free-plan workspace; at most 5 sign-ups per hour per address) |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | optional "Continue with Google": a Google Cloud OAuth client (Web application) with redirect URI `<PUBLIC_WEB_URL>/api/v1/auth/google/callback`. Only verified Google emails are accepted |
 | `GROQ_API_KEY`, `GROQ_MODELS` | provider key and models (optional when every workspace brings its own key) |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY` | optional platform keys; without them these providers serve only workspaces that add their own key (`*_MODELS` to change the list) |
 | `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `OPENROUTER_API_KEY` | optional platform keys for hosted open-weight models; workspaces can add their own instead |
@@ -50,7 +52,8 @@ On Railway, connect the repository; `nixpacks.toml` builds with pnpm 9 on Node 2
 | `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` | optional; users can connect with a token instead |
 
 Create the first account after the API is up:
-`pnpm user:create` (run with the same `DATABASE_URL`).
+`pnpm user:create` (run with the same `DATABASE_URL`). With `SIGNUP=open`, people can also create
+their own accounts on the sign-in screen.
 
 ## 3. Web app and site
 
