@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global console, process, setTimeout */
 // One command for local development (`pnpm start`):
 //   Docker → PostgreSQL + Redis (healthy) → API, worker, web app and marketing site.
 // The API moves to the next free port when its configured one is taken, and the web app's
