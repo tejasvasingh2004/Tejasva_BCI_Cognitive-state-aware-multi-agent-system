@@ -64,7 +64,7 @@ export function LoginScreen() {
 
   const subtitle =
     mode === 'signup'
-      ? 'Create your account. You get your own private workspace.'
+      ? 'You get your own private workspace.'
       : signupOpen || google
         ? 'Welcome back.'
         : 'Use the account your administrator created for you.';
