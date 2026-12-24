@@ -95,6 +95,8 @@ export const api = {
   authConfig: () => request<AuthConfig>('/v1/auth/config'),
   devLogin: () => request<{ ok: true }>('/v1/auth/dev-login', { method: 'POST' }),
   login: (email: string, password: string) => request<{ ok: true }>('/v1/auth/login', { method: 'POST', json: { email, password } }),
+  /** One-click demo: a private, temporary workspace with example conversations. */
+  demo: () => request<{ ok: true; expiresAt: string }>('/v1/auth/demo', { method: 'POST' }),
   signup: (name: string, email: string, password: string) =>
     request<{ ok: true }>('/v1/auth/signup', { method: 'POST', json: { name, email, password } }),
   /** Full-page navigation target: the API redirects to Google and back. */

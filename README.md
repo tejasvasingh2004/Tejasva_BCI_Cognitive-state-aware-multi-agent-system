@@ -4,7 +4,7 @@
 
 **An AI workspace with a Code Agent that plans, edits, tests and ships — with you approving every change that matters.**
 
-[![Open the app](https://img.shields.io/badge/Open_the_app-live-7c3aed?style=for-the-badge)](https://tejasva-bci-cognitive-state-aware-m-plum.vercel.app)
+[![Try the demo](https://img.shields.io/badge/Try_the_demo-no_sign--up-7c3aed?style=for-the-badge)](https://tejasva-bci-cognitive-state-aware-m-plum.vercel.app/?demo=1)
 [![Website](https://img.shields.io/badge/Website-neuroflow-2563eb?style=for-the-badge)](https://tejasva-bci-cognitive-state-aware-m.vercel.app)
 
 [![CI](https://github.com/tejasvasingh2004/Tejasva_BCI_Cognitive-state-aware-multi-agent-system/actions/workflows/ci.yml/badge.svg)](https://github.com/tejasvasingh2004/Tejasva_BCI_Cognitive-state-aware-multi-agent-system/actions/workflows/ci.yml)
@@ -38,11 +38,12 @@ manual setting or an EEG workload classifier (the research origin of the project
 
 | | |
 | --- | --- |
+| **Try the demo** | <https://tejasva-bci-cognitive-state-aware-m-plum.vercel.app/?demo=1> — one click, no sign-up: a private workspace with example chats, deleted after a day |
 | **Web app** | <https://tejasva-bci-cognitive-state-aware-m-plum.vercel.app> — create an account with email or Google |
 | **Website** | <https://tejasva-bci-cognitive-state-aware-m.vercel.app> — features, pricing, docs and changelog |
 | **Service status** | <https://tejasva-bci-cognitive-state-aware-m-plum.vercel.app/api/status> |
 
-New accounts get a private workspace on the free plan (daily usage limit). The hosted worker runs
+New accounts get a private workspace on the free plan (daily usage limit); demo workspaces have smaller limits. The hosted worker runs
 without Docker, so the Code Agent can read, edit, commit and push there, while running commands and
 tests needs a self-hosted worker with Docker ([DEPLOYMENT.md](docs/DEPLOYMENT.md#4-worker-and-sandbox-on-a-vm)).
 
@@ -96,7 +97,7 @@ tests needs a self-hosted worker with Docker ([DEPLOYMENT.md](docs/DEPLOYMENT.md
 | **Safe Git workflow** | Commits only on `neuroflow/agent/*` branches, pushes need authorization, pull requests open as drafts, nothing is ever merged |
 | **Replay** | Every run is recorded; replay reads stored history and never re-executes |
 | **Model Lab** | Models, providers, parameters, datasets, evaluations and deployments — fine-tuning support stated honestly per provider |
-| **Accounts and security** | Email + password or Google sign-in, self-service sign-up, API keys with scopes, workspace roles, audit trail, rate limits, secrets encrypted at rest (local key, AWS KMS, Vault or GCP KMS) |
+| **Accounts and security** | Email + password or Google sign-in, self-service sign-up, one-click demo workspaces, API keys with scopes, workspace roles, audit trail, rate limits, secrets encrypted at rest (local key, AWS KMS, Vault or GCP KMS) |
 | **Built to scale** | Stateless API, fair per-tenant queues, plan-based rate limits and quotas, OpenTelemetry tracing — load-tested with k6 |
 | **Fast and self-healing** | Gateway mode (p95 overhead under 6 ms), response and prompt caching, parallel tools, learned routing, same-model failover, adaptive limits, hedged requests, runs that resume after a crash |
 | **Developer platform** | OpenAI-compatible `POST /v1/chat/completions`, bring your own provider keys, dollar budgets, signed webhooks and async runs, TypeScript and Python SDKs |

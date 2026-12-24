@@ -64,7 +64,7 @@ PostgreSQL holds runs, events, artifacts, approvals, memory, workspaces and audi
   `tool.*`, `evaluation.completed`, `response.delta`, `run.completed` / `run.failed`, …); the UI
   never fakes progress.
 - **Security** — sessions and API keys with scopes, optional self-service sign-up (email + password
-  or Google, `SIGNUP=open`), workspace authorization, tool authorization, audit events, secrets
+  or Google, `SIGNUP=open`) and one-click demo workspaces (`DEMO=on`), workspace authorization, tool authorization, audit events, secrets
   encrypted at rest (AES-256-GCM), input validation.
 - **Observability** — OpenTelemetry spans HTTP → run → router → agent → model → tool → evaluation;
   latency, usage, retries, queue time; no secrets or hidden reasoning in logs.

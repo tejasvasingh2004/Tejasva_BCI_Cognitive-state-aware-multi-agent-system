@@ -2,7 +2,7 @@
  * Plan limits as plain data (no runtime dependencies) so lightweight clients such as the
  * marketing site can import them; the API enforces exactly these values.
  */
-export const PLANS = ['free', 'pro', 'team', 'enterprise'] as const;
+export const PLANS = ['free', 'pro', 'team', 'enterprise', 'demo'] as const;
 export type Plan = (typeof PLANS)[number];
 
 export type PlanLimits = {
@@ -64,6 +64,17 @@ export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
     runningPerWorkspace: 20,
     dailyTokens: null,
     queuePriority: 1,
+  },
+  /** One-click demo workspaces (deleted after a day): enough to try a few questions, not to build on. */
+  demo: {
+    requestsPerMinute: 120,
+    runsPerMinute: 4,
+    commandsPerMinute: 4,
+    activeRunsPerWorkspace: 1,
+    activeRunsPerUser: 1,
+    runningPerWorkspace: 1,
+    dailyTokens: 30_000,
+    queuePriority: 5,
   },
 };
 

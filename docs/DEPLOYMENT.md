@@ -41,6 +41,7 @@ On Railway, connect the repository; `nixpacks.toml` builds with pnpm 9 on Node 2
 | `CORS_ORIGINS` | the web app's URL |
 | `PUBLIC_WEB_URL` | the web app's URL |
 | `SIGNUP` | `closed` (default: accounts only from `pnpm user:create`) or `open` (anyone can sign up with email + password or Google; each new account gets its own free-plan workspace; at most 5 sign-ups per hour per address) |
+| `DEMO`, `DEMO_TEMPLATE_EMAIL` | `on` adds "Try the demo": each visitor gets a private workspace on the `demo` plan (30k tokens a day, one run at a time), deleted after `DEMO_TTL_HOURS` (24). It starts with a copy of the conversations in `DEMO_TEMPLATE_EMAIL`'s account; fill that account with `NEUROFLOW_PASSWORD=… node scripts/seed-demo-template.mjs <web app URL> <email>`. Limits: `DEMO_PER_IP_PER_HOUR` (5), `DEMO_PER_DAY` (200) |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | optional "Continue with Google": a Google Cloud OAuth client (Web application) with redirect URI `<PUBLIC_WEB_URL>/api/v1/auth/google/callback`. Only verified Google emails are accepted |
 | `GROQ_API_KEY`, `GROQ_MODELS` | provider key and models (optional when every workspace brings its own key) |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY` | optional platform keys; without them these providers serve only workspaces that add their own key (`*_MODELS` to change the list) |

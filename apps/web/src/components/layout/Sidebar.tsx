@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Logo } from '@/components/ui/sparkle';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AppSwitcher } from './AppSwitcher';
+import { DemoNotice } from './DemoNotice';
 
 function groupByRecency(list: Conversation[]) {
   const today = new Date().toDateString();
@@ -99,6 +100,7 @@ export function Sidebar({ activeId, onSelect, onNew }: { activeId: string | null
       </nav>
 
       <div className="mt-2 space-y-2 border-t border-surface/70 pt-3">
+        {me?.workspace.demoExpiresAt && <DemoNotice expiresAt={me.workspace.demoExpiresAt} />}
         <button
           onClick={() => setMemoryOpen(true)}
           className="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-sm text-ink-soft transition hover:bg-surface/60"

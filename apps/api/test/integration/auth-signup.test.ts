@@ -103,7 +103,7 @@ describe.skipIf(!reachable)('self-service sign-up and Google sign-in', () => {
 
   it('advertises sign-up and Google on the public config route', async () => {
     const res = await api(h, '/v1/auth/config', { key: null });
-    expect(await res.json()).toEqual({ authMode: 'production', signup: true, google: true });
+    expect(await res.json()).toEqual({ authMode: 'production', signup: true, google: true, demo: false });
   });
 
   it('creates an account with its own workspace and signs it in', async () => {
@@ -239,7 +239,7 @@ describe.skipIf(!reachable)('sign-up closed', () => {
   });
 
   it('hides sign-up and only lets existing accounts in through Google', async () => {
-    expect(await (await api(h, '/v1/auth/config', { key: null })).json()).toEqual({ authMode: 'production', signup: false, google: true });
+    expect(await (await api(h, '/v1/auth/config', { key: null })).json()).toEqual({ authMode: 'production', signup: false, google: true, demo: false });
     const res = await api(h, '/v1/auth/signup', { method: 'POST', key: null, json: { name: 'X', email: 'x@example.com', password: PASSWORD } });
     expect(res.status).toBe(404);
 

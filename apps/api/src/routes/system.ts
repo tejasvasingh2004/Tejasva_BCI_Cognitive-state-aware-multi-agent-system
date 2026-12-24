@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { liveWorkers, pingRedis } from '@neuroflow/bus';
-import { authRepo, DEV_USER, pingDb, seedDev } from '@neuroflow/db';
+import { authRepo, demoRepo, DEV_USER, pingDb, seedDev } from '@neuroflow/db';
 import { LoginBody, SignupBody, type AuthConfig } from '@neuroflow/contracts';
 import { audit } from '../audit';
 import { fetchGoogleProfile, googleAuthorizeUrl, type GoogleOAuthConfig } from '../google';
@@ -79,6 +79,7 @@ export async function systemRoutes(app: FastifyInstance, deps: AppDeps, authLimi
   const webUrl = (deps.config.PUBLIC_WEB_URL ?? deps.config.CORS_ORIGINS.split(',')[0]!.trim()).replace(/\/$/, '');
   const production = deps.config.AUTH_MODE === 'production';
   const signupOpen = production && deps.config.SIGNUP === 'open';
+  const demoOn = production && deps.config.DEMO === 'on';
   const google: GoogleOAuthConfig | null =
     production && deps.config.GOOGLE_OAUTH_CLIENT_ID && deps.config.GOOGLE_OAUTH_CLIENT_SECRET
       ? {
@@ -96,7 +97,38 @@ export async function systemRoutes(app: FastifyInstance, deps: AppDeps, authLimi
     reply.setCookie(SESSION_COOKIE, sessionCookieValue(ids.userId, ids.workspaceId), sessionCookieOptions(secureCookies));
 
   /** Public: tells the web app which sign-in experience to show. */
-  app.get('/v1/auth/config', async (): Promise<AuthConfig> => ({ authMode: deps.config.AUTH_MODE, signup: signupOpen, google: Boolean(google) }));
+  app.get(
+    '/v1/auth/config',
+    async (): Promise<AuthConfig> => ({ authMode: deps.config.AUTH_MODE, signup: signupOpen, google: Boolean(google), demo: demoOn }),
+  );
+
+  /** Counts one attempt in a fixed window; true while the count is within `max`. */
+  const withinLimit = async (key: string, max: number, windowS: number) => {
+    const count = await deps.redis.incr(key);
+    if (count === 1) await deps.redis.expire(key, windowS);
+    return count <= max;
+  };
+
+  /**
+   * One click, no sign-up: a private workspace on the 'demo' plan that starts with the template
+   * account's example conversations and is deleted after DEMO_TTL_HOURS.
+   */
+  app.post('/v1/auth/demo', async (req, reply) => {
+    if (!demoOn) throw notFound('Route');
+    if (!(await withinLimit(`nf:demo:ip:${req.ip}`, deps.config.DEMO_PER_IP_PER_HOUR, 3600))) {
+      throw new HttpError('rate_limited', 'Too many demo workspaces from this network. Try again in an hour.', undefined, true);
+    }
+    // A daily ceiling across all visitors bounds what the demo can spend on model providers.
+    if (!(await withinLimit(`nf:demo:day:${new Date().toISOString().slice(0, 10)}`, deps.config.DEMO_PER_DAY, 2 * 86_400))) {
+      throw new HttpError('rate_limited', 'The demo is busy today. Create a free account instead.', undefined, true);
+    }
+    // Expired demo workspaces are removed as new ones are created, so no scheduler is needed.
+    await demoRepo.deleteExpired(deps.pool).catch((err) => req.log.warn({ err }, 'demo cleanup failed'));
+    const demo = await demoRepo.create(deps.pool, { ttlHours: deps.config.DEMO_TTL_HOURS, templateEmail: deps.config.DEMO_TEMPLATE_EMAIL });
+    startSession(reply, demo);
+    void audit(deps, null, { action: 'auth.demo', workspaceId: demo.workspaceId, actorUserId: demo.userId, actorVia: 'demo', ip: req.ip });
+    return reply.code(201).send({ ok: true, expiresAt: demo.expiresAt });
+  });
 
   /** Self-service account (email + password) with its own workspace on the free plan. */
   app.post('/v1/auth/signup', async (req, reply) => {
