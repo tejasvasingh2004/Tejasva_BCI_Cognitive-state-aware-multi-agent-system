@@ -1,4 +1,4 @@
-import { ArrowRight, Check, Cpu, Download, FlaskConical, GitPullRequest, ListChecks, PenLine, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Check, Cpu, FlaskConical, GitPullRequest, ListChecks, PenLine, ShieldCheck, Sparkles } from 'lucide-react';
 import { Link } from '../router';
 import { APP_URL } from '../site';
 import { Layer, Ribbon, Sphere, Stage, Terrazzo } from './depth';
@@ -60,8 +60,8 @@ export function HeroScene() {
             <ButtonLink href={`${APP_URL}/code`} variant="accent" size="lg">
               Open in browser <ArrowRight className="size-4" />
             </ButtonLink>
-            <ButtonLink to="/download" variant="outline" size="lg">
-              <Download className="size-4" /> Download
+            <ButtonLink href={`${APP_URL}/?demo=1`} variant="outline" size="lg">
+              <Sparkles className="size-4" /> Try the demo
             </ButtonLink>
           </div>
         </div>

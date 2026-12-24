@@ -142,7 +142,7 @@ export const authRepo = {
 
   async me(db: Queryable, userId: string, workspaceId: string, scopes: string[]): Promise<Me | null> {
     const { rows } = await db.query(
-      `SELECT u.id AS user_id, u.email, u.display_name, w.id AS workspace_id, w.name AS workspace_name, m.role
+      `SELECT u.id AS user_id, u.email, u.display_name, w.id AS workspace_id, w.name AS workspace_name, w.demo_expires_at, m.role
          FROM users u
          JOIN workspace_members m ON m.user_id = u.id
          JOIN workspaces w ON w.id = m.workspace_id
@@ -153,7 +153,11 @@ export const authRepo = {
     if (!r) return null;
     return {
       user: { id: r.user_id, email: r.email, displayName: r.display_name },
-      workspace: { id: r.workspace_id, name: r.workspace_name },
+      workspace: {
+        id: r.workspace_id,
+        name: r.workspace_name,
+        ...(r.demo_expires_at ? { demoExpiresAt: new Date(r.demo_expires_at).toISOString() } : {}),
+      },
       role: r.role,
       scopes,
     };

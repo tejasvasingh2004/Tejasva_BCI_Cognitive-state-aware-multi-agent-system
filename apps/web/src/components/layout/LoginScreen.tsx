@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PASSWORD_MIN_LENGTH } from '@neuroflow/contracts';
@@ -9,6 +9,25 @@ import { Sparkle } from '@/components/ui/sparkle';
 import { cn } from '@/lib/utils';
 
 type Tab = 'signin' | 'signup';
+
+/** Session storage key: which tab to open first (set by "Create your own account" in a demo). */
+export const AUTH_TAB_KEY = 'nf-auth-tab';
+
+/** Reads (once) and clears a one-shot flag from the URL, e.g. ?demo=1 from the website's "Try the demo". */
+function takeParam(name: string): string | null {
+  const url = new URL(window.location.href);
+  const value = url.searchParams.get(name);
+  if (value === null) return null;
+  url.searchParams.delete(name);
+  window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  return value;
+}
+
+function initialTab(): Tab {
+  const saved = sessionStorage.getItem(AUTH_TAB_KEY);
+  sessionStorage.removeItem(AUTH_TAB_KEY);
+  return saved === 'signup' ? 'signup' : 'signin';
+}
 
 /** Reads (once) and clears the error the Google callback puts in the URL, so a reload does not show it again. */
 function takeAuthError(): string | null {
@@ -33,13 +52,36 @@ export function LoginScreen() {
   const signupOpen = config.data?.signup ?? false;
   const google = config.data?.google ?? false;
 
-  const [tab, setTab] = useState<Tab>('signin');
+  const demo = config.data?.demo ?? false;
+  const [tab, setTab] = useState<Tab>(initialTab);
+  const [wantsDemo] = useState(() => takeParam('demo') !== null);
+  const demoStarted = useRef(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(takeAuthError);
   const [busy, setBusy] = useState(false);
   const mode: Tab = signupOpen ? tab : 'signin';
+
+  const startDemo = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.demo();
+      await qc.invalidateQueries({ queryKey: keys.me });
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : 'Could not reach NeuroFlow.');
+      setBusy(false);
+    }
+  };
+
+  // Links from the website (?demo=1) open the demo directly once the API confirms it is on.
+  useEffect(() => {
+    if (wantsDemo && demo && !demoStarted.current) {
+      demoStarted.current = true;
+      void startDemo();
+    }
+  }, [wantsDemo, demo]);
 
   const switchTab = (next: Tab) => {
     setTab(next);
@@ -64,7 +106,7 @@ export function LoginScreen() {
 
   const subtitle =
     mode === 'signup'
-      ? 'Create your account. You get your own private workspace.'
+      ? 'You get your own private workspace.'
       : signupOpen || google
         ? 'Welcome back.'
         : 'Use the account your administrator created for you.';
@@ -162,6 +204,14 @@ export function LoginScreen() {
         <Button type="submit" variant="primary" size="lg" className="mt-6" disabled={busy}>
           {mode === 'signup' ? (busy ? 'Creating account…' : 'Create account') : busy ? 'Signing in…' : 'Sign in'}
         </Button>
+        {demo && (
+          <div className="mt-5 border-t border-line pt-5 text-center">
+            <Button type="button" variant="outline" size="lg" className="w-full" disabled={busy} onClick={() => void startDemo()} data-testid="try-demo">
+              Try the demo, no sign-up
+            </Button>
+            <p className="mt-2 text-xs text-muted">A private workspace with example chats, deleted after a day.</p>
+          </div>
+        )}
       </motion.form>
     </div>
   );

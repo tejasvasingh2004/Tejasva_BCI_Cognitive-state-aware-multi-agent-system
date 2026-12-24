@@ -1,8 +1,11 @@
 import { Check } from 'lucide-react';
-import { PLAN_LIMITS, type Plan } from '@neuroflow/contracts/plans';
+import { PLAN_LIMITS, type Plan as AnyPlan } from '@neuroflow/contracts/plans';
 import { APP_URL } from '../site';
 import { Tilt } from './depth';
 import { ButtonLink, cn } from './ui';
+
+/** Plans offered on the pricing page (the internal 'demo' plan is never sold). */
+export type Plan = Exclude<AnyPlan, 'demo'>;
 
 /** Plan presentation. Limits come from the same definitions the API enforces. */
 export const PLAN_COPY: Record<Plan, { name: string; price: string; note: string; blurb: string; cta: string; featured?: boolean }> = {

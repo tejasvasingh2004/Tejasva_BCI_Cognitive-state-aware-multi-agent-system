@@ -50,6 +50,13 @@ const Env = z.object({
   GOOGLE_AUTH_URL: z.string().default('https://accounts.google.com/o/oauth2/v2/auth'),
   GOOGLE_TOKEN_URL: z.string().default('https://oauth2.googleapis.com/token'),
   GOOGLE_USERINFO_URL: z.string().default('https://openidconnect.googleapis.com/v1/userinfo'),
+  /** `on`: one-click demo workspaces (production only), private, on the 'demo' plan, deleted after DEMO_TTL_HOURS. */
+  DEMO: z.enum(['on', 'off']).default('off'),
+  /** The account whose conversations every demo workspace starts with (shown to every visitor). */
+  DEMO_TEMPLATE_EMAIL: z.string().email().optional(),
+  DEMO_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+  DEMO_PER_IP_PER_HOUR: z.coerce.number().int().min(1).default(5),
+  DEMO_PER_DAY: z.coerce.number().int().min(1).default(200),
   /** `disabled`: models are served only with workspaces' own provider keys (BYOK). */
   PLATFORM_MODEL_KEYS: z.enum(['enabled', 'disabled']).default('enabled'),
   /** Key-encryption key for workspace provider keys: local (SECRETS_KEY), aws-kms, vault or gcp-kms. Same on API and worker. */

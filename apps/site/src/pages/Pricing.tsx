@@ -1,6 +1,6 @@
-import { PLAN_LIMITS, type Plan } from '@neuroflow/contracts/plans';
+import { PLAN_LIMITS } from '@neuroflow/contracts/plans';
 import { Faq } from '../components/Faq';
-import { fmtTokens, PLAN_COPY, PlanCards } from '../components/PlanCards';
+import { fmtTokens, PLAN_COPY, PlanCards, type Plan } from '../components/PlanCards';
 import { PageHeader, Reveal, Section } from '../components/ui';
 
 const PLANS: Plan[] = ['free', 'pro', 'team', 'enterprise'];

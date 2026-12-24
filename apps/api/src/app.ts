@@ -29,6 +29,7 @@ const PUBLIC_ROUTES = new Set([
   '/v1/auth/logout',
   '/v1/auth/config',
   '/v1/auth/signup',
+  '/v1/auth/demo',
   '/v1/auth/google/start',
   '/v1/auth/google/callback',
 ]);

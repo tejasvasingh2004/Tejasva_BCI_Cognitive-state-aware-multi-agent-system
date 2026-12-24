@@ -73,7 +73,8 @@ export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
 
 export const Me = z.object({
   user: z.object({ id: z.string().uuid(), email: z.string(), displayName: z.string() }),
-  workspace: z.object({ id: z.string().uuid(), name: z.string() }),
+  /** demoExpiresAt: set for one-click demo workspaces, which are deleted at that time. */
+  workspace: z.object({ id: z.string().uuid(), name: z.string(), demoExpiresAt: z.string().nullable().optional() }),
   role: WorkspaceRole.optional(),
   scopes: z.array(z.string()),
 });
@@ -115,7 +116,8 @@ export const SignupBody = z.object({
 export type SignupBody = z.infer<typeof SignupBody>;
 
 /** Public: which sign-in options the web app should offer. */
-export type AuthConfig = { authMode: 'dev' | 'production'; signup: boolean; google: boolean };
+/** What the sign-in screen offers: sign-up, Google, and the one-click demo workspace. */
+export type AuthConfig = { authMode: 'dev' | 'production'; signup: boolean; google: boolean; demo: boolean };
 
 // ---- API keys ----
 
@@ -182,6 +184,7 @@ export const AuditAction = z.enum([
   'auth.login',
   'auth.login_failed',
   'auth.signup',
+  'auth.demo',
   'auth.logout',
   'auth.api_key_rejected',
   'api_key.created',
