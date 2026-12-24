@@ -4,15 +4,19 @@
 
 **An AI workspace with a Code Agent that plans, edits, tests and ships — with you approving every change that matters.**
 
+[![Open the app](https://img.shields.io/badge/Open_the_app-live-7c3aed?style=for-the-badge)](https://tejasva-bci-cognitive-state-aware-m-plum.vercel.app)
+[![Website](https://img.shields.io/badge/Website-neuroflow-2563eb?style=for-the-badge)](https://tejasva-bci-cognitive-state-aware-m.vercel.app)
+
 [![CI](https://github.com/tejasvasingh2004/Tejasva_BCI_Cognitive-state-aware-multi-agent-system/actions/workflows/ci.yml/badge.svg)](https://github.com/tejasvasingh2004/Tejasva_BCI_Cognitive-state-aware-multi-agent-system/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Node 22](https://img.shields.io/badge/node-22-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
-![pnpm](https://img.shields.io/badge/pnpm-9-F69220?logo=pnpm&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![Fastify 5](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)
 
-[Features](#features) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation) · [Contributing](#contributing)
+[Live demo](#live-demo) · [Screenshots](#screenshots) · [Features](#features) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation)
 
-<img src="apps/site/public/screens/review.png" alt="NeuroFlow Code workspace: a proposed change shown as a diff waiting for approval" width="900" />
+<img src="apps/site/public/screens/review.png" alt="NeuroFlow Code workspace: the agent's fix shown as a diff, waiting for approval" width="900" />
 
 </div>
 
@@ -21,44 +25,82 @@
 NeuroFlow is a production-oriented AI runtime with two product surfaces on **one** backend:
 
 - **AI Workspace** — chat, research and analysis with routed agents, multiple models, tools, memory,
-  evaluation and live execution events.
+  evaluation and live execution events you can inspect.
 - **Code Workspace** — an AI IDE: connect GitHub, pick a repository and branch, browse and edit in
-  Monaco, and ask the Code Agent for a change. It plans, shows every edit as a diff, runs your tests
-  in an isolated sandbox, repairs failures, then commits on its own branch and opens a draft pull
-  request.
+  Monaco, and ask the Code Agent for a change. It proposes a plan, shows every edit as a diff, runs
+  your tests in an isolated sandbox, repairs failures, then commits on its own branch and opens a
+  draft pull request.
 
 An optional **Cognitive Mode** adapts how work is presented to the user's current workload, using a
-manual setting or an EEG workload classifier (research origin of the project).
+manual setting or an EEG workload classifier (the research origin of the project).
+
+## Live demo
+
+| | |
+| --- | --- |
+| **Web app** | <https://tejasva-bci-cognitive-state-aware-m-plum.vercel.app> — create an account with email or Google |
+| **Website** | <https://tejasva-bci-cognitive-state-aware-m.vercel.app> — features, pricing, docs and changelog |
+| **Service status** | <https://tejasva-bci-cognitive-state-aware-m-plum.vercel.app/api/status> |
+
+New accounts get a private workspace on the free plan (daily usage limit). The hosted worker runs
+without Docker, so the Code Agent can read, edit, commit and push there, while running commands and
+tests needs a self-hosted worker with Docker ([DEPLOYMENT.md](docs/DEPLOYMENT.md#4-worker-and-sandbox-on-a-vm)).
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="apps/site/public/screens/chat.png" alt="AI Workspace: an answer with the execution inspector showing run timing, cost, execution graph and strategy" /></td>
+    <td width="50%"><img src="apps/site/public/screens/plan.png" alt="Plan Review: the Code Agent's plan waiting for approval before it touches the repository" /></td>
+  </tr>
+  <tr>
+    <td align="center"><b>AI Workspace</b> — answers with a live execution inspector: strategy, agents, models, cost and evaluation</td>
+    <td align="center"><b>Plan Review</b> — approve, edit or reject the agent's plan before anything changes</td>
+  </tr>
+  <tr>
+    <td><img src="apps/site/public/screens/tests-pass.png" alt="Agent activity: repository loaded, plan approved, patch applied, tests passed" /></td>
+    <td><img src="apps/site/public/screens/sandbox.png" alt="Terminal running the test suite inside the sandbox" /></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Agent activity</b> — every step is a real backend event, through to passing tests</td>
+    <td align="center"><b>Sandbox</b> — commands run in a throwaway container with no network and no secrets</td>
+  </tr>
+  <tr>
+    <td><img src="apps/site/public/screens/replay.png" alt="Replay of a recorded run with patches, commands, approvals and evaluation signals" /></td>
+    <td><img src="apps/site/public/screens/model-lab.png" alt="Model Lab listing the models available through the Model Gateway" /></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Replay</b> — recorded history of a run, never re-executed</td>
+    <td align="center"><b>Model Lab</b> — models, providers, parameters, datasets and evaluations</td>
+  </tr>
+  <tr>
+    <td><img src="apps/site/public/screens/connect.png" alt="Open a repository: connect GitHub, choose a repository, branch and approval mode" /></td>
+    <td><img src="docs/images/landing.png" alt="NeuroFlow website home page" /></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Open a repository</b> — GitHub, branch and approval mode (Suggest, Review, Auto, Restricted)</td>
+    <td align="center"><b>Website</b> — the marketing site, pre-rendered with interactive 3D sections</td>
+  </tr>
+</table>
 
 ## Features
 
 | | |
 | --- | --- |
 | **Adaptive runtime** | Six execution strategies (direct → supervisor / evaluator-optimizer); the router picks the smallest reliable one and chooses agents and models independently |
-| **Model Gateway** | Provider-independent streaming, reasoning budgets, timeouts, retries, fallbacks, shared rate budgets and a circuit breaker per provider — Groq, Qwen, Anthropic, OpenAI and Google; workspace and per-key dollar budgets |
+| **Model Gateway** | Provider-independent streaming, reasoning budgets, timeouts, retries, fallbacks, shared rate budgets and a circuit breaker per provider — Groq, Qwen, Anthropic, OpenAI, Google, Together, Fireworks and OpenRouter |
 | **Safe tool runtime** | Every tool call is schema-validated, authorized and, when consequential, approved by the user; 27 Code Agent tools for repositories, editing, execution, Git and GitHub |
 | **Plan Review** | Approve, edit or revise the agent's plan before it touches the repository |
 | **Reviewable changes** | Suggest / Review / Auto / Restricted modes; patches are validated before they are shown; deletes and large changes always ask |
-| **Sandboxed execution** | Commands run in throwaway Docker containers: no network by default, read-only system, no secrets, CPU / memory / time limits |
+| **Sandboxed execution** | Commands run in throwaway Docker containers (optionally microVM or user-space-kernel isolation): no network by default, read-only system, no secrets, CPU / memory / time limits |
 | **Safe Git workflow** | Commits only on `neuroflow/agent/*` branches, pushes need authorization, pull requests open as drafts, nothing is ever merged |
 | **Replay** | Every run is recorded; replay reads stored history and never re-executes |
 | **Model Lab** | Models, providers, parameters, datasets, evaluations and deployments — fine-tuning support stated honestly per provider |
-| **Built to scale** | Stateless API, fair per-tenant queues, plan-based rate limits and quotas, OpenTelemetry tracing |
-| **Operable** | `GET /status` health summary with worker heartbeats, uptime alerts, error tracking with credentials redacted |
-| **OpenAI-compatible API** | `POST /v1/chat/completions` maps onto the same runtime |
+| **Accounts and security** | Email + password or Google sign-in, self-service sign-up, API keys with scopes, workspace roles, audit trail, rate limits, secrets encrypted at rest (local key, AWS KMS, Vault or GCP KMS) |
+| **Built to scale** | Stateless API, fair per-tenant queues, plan-based rate limits and quotas, OpenTelemetry tracing — load-tested with k6 |
 | **Fast and self-healing** | Gateway mode (p95 overhead under 6 ms), response and prompt caching, parallel tools, learned routing, same-model failover, adaptive limits, hedged requests, runs that resume after a crash |
-| **Developer platform** | Bring your own provider keys (KMS-protected), dollar budgets, signed webhooks and async runs, TypeScript and Python SDKs |
-
-<table>
-  <tr>
-    <td><img src="apps/site/public/screens/tests-pass.png" alt="Agent activity: repository loaded, plan, file read, tests passed" /></td>
-    <td><img src="apps/site/public/screens/sandbox.png" alt="Terminal running the test suite inside the sandbox" /></td>
-  </tr>
-  <tr>
-    <td><img src="apps/site/public/screens/replay.png" alt="Replay of a recorded run" /></td>
-    <td><img src="apps/site/public/screens/model-lab.png" alt="Model Lab with available models and providers" /></td>
-  </tr>
-</table>
+| **Developer platform** | OpenAI-compatible `POST /v1/chat/completions`, bring your own provider keys, dollar budgets, signed webhooks and async runs, TypeScript and Python SDKs |
+| **Operable** | `GET /status` health summary with worker heartbeats, uptime alerts, error tracking with credentials redacted |
 
 ## Architecture
 
@@ -72,7 +114,7 @@ React (apps/web) ──HTTP/SSE──► Fastify API (apps/api)
                                  ▼
                      Orchestrator ─► Context Engine ─► Router ─► Agent Runtime
                                  │                                  │
-                                 ├─► Model Gateway ─► Groq, Qwen, Claude, OpenAI, Gemini
+                                 ├─► Model Gateway ─► Groq, Qwen, Claude, OpenAI, Gemini, …
                                  ├─► Tool Runtime ─► Docker sandbox, Git, GitHub
                                  └─► Evaluation
                                  ▼
@@ -81,8 +123,8 @@ React (apps/web) ──HTTP/SSE──► Fastify API (apps/api)
 PostgreSQL: runs, events, artifacts, approvals, memory, workspaces, audit
 ```
 
-Phase 2 (the Code Workspace) is a specialization of the Phase 1 runtime — the same runs, agents,
-models, tools, events and persistence — not a second backend. Details:
+The Code Workspace is a specialization of the AI Workspace runtime — the same runs, agents, models,
+tools, events and persistence — not a second backend. Details:
 [architecture](docs/architecture.md) · [system design](docs/system-design.md) ·
 [decisions](docs/decisions.md).
 
@@ -90,11 +132,11 @@ models, tools, events and persistence — not a second backend. Details:
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React 19, TypeScript, Vite 7, Tailwind CSS 4, TanStack Query, Zustand, Monaco |
+| Frontend | React 19, TypeScript, Vite 7, Tailwind CSS 4, TanStack Query, Zustand, Framer Motion, Monaco |
 | Backend | Node.js 22, Fastify 5, Zod 4, BullMQ |
 | Data | PostgreSQL, Redis |
-| AI | Groq (GPT-OSS 120B / 20B, Qwen3.8 27B), Qwen via Ollama, Anthropic Claude, OpenAI, Google Gemini — server keys or each workspace's own |
-| Infrastructure | Docker, OpenTelemetry, GitHub Actions, Vercel, Railway |
+| AI | Groq (GPT-OSS 120B / 20B, Qwen3 32B), Qwen via Ollama, Anthropic Claude, OpenAI, Google Gemini — server keys or each workspace's own |
+| Infrastructure | Docker, OpenTelemetry, GitHub Actions, Vercel, Railway, Neon, Upstash |
 | Research | Python, MNE, scikit-learn, LightGBM, XGBoost, FastAPI (EEG workload classifier and sidecar) |
 
 ## Repository layout
@@ -103,7 +145,7 @@ models, tools, events and persistence — not a second backend. Details:
 apps/
   api/          Fastify API: auth, rate limits, Run Manager, routes
   worker/       BullMQ workers: runs, repository jobs, evaluations
-  web/          Product UI: AI Workspace, Code Workspace, Model Lab
+  web/          Product UI: AI Workspace, Code Workspace, Model Lab, Usage
   site/         Marketing site (pre-rendered static pages)
 packages/
   contracts/    Shared types and schemas
@@ -118,7 +160,7 @@ packages/
   sdk/          TypeScript SDK (@neuroflow/sdk)
   observability/ OpenTelemetry and logging
 sdks/python/    Python SDK (neuroflow)
-infra/          SQL migrations, Dockerfiles, nginx
+infra/          SQL migrations, Dockerfiles, worker VM setup, load tests
 backend/        Python EEG cognitive-state sidecar (optional)
 workload_classifier/  EEG preprocessing, features and classifier training
 docs/           Product, architecture, design, status and guides
@@ -126,7 +168,7 @@ docs/           Product, architecture, design, status and guides
 
 ## Quick start
 
-**Requirements:** Node.js 22+, pnpm 9 (`corepack enable`), Docker, and a model provider —
+**Requirements:** Node.js 22+, pnpm 9 (`corepack enable`), Docker Desktop, and a model provider —
 a [Groq API key](https://console.groq.com) or a local [Ollama](https://ollama.com) with a Qwen model.
 
 ```bash
@@ -134,22 +176,23 @@ git clone https://github.com/tejasvasingh2004/Tejasva_BCI_Cognitive-state-aware-
 cd neuroflow
 cp .env.example .env          # set GROQ_API_KEY or QWEN_BASE_URL
 pnpm install
-pnpm infra:up                 # PostgreSQL :5433, Redis :6380
-pnpm dev                      # API :8080 · worker · web :5173 · site :5180
+pnpm start                    # Docker → PostgreSQL + Redis → API, worker, web app and website
 ```
 
-Open <http://localhost:5173>. Migrations run on start; with `AUTH_MODE=dev` a development workspace and user are seeded. Full guide:
-[docs/SETUP.md](docs/SETUP.md).
+Open <http://localhost:5173> (web app) and <http://localhost:5180> (website). Migrations run on
+start; with `AUTH_MODE=dev` a development workspace and user are signed in automatically. Full
+guide: [docs/SETUP.md](docs/SETUP.md).
 
 ### Tests
 
 ```bash
 pnpm typecheck && pnpm lint
-pnpm test        # unit + integration (real PostgreSQL, Redis, BullMQ, Git and Docker)
-pnpm test:e2e    # Playwright end-to-end flows
+pnpm test          # unit + integration (real PostgreSQL, Redis, BullMQ, Git and Docker)
+pnpm test:e2e      # Playwright end-to-end flows
+pnpm screenshots   # regenerate the Code workspace screenshots in this README
 ```
 
-CI runs all of them on every push and pull request.
+CI runs typecheck, lint, unit, integration and end-to-end tests on every push and pull request.
 
 ## Using the API
 
@@ -174,15 +217,18 @@ runs: [docs/WEBHOOKS.md](docs/WEBHOOKS.md). Any OpenAI client also works against
 
 ## Deployment
 
-| Component | Suggested host |
-| --- | --- |
-| `apps/site`, `apps/web` | Vercel or any static CDN (`vercel.json` included) |
-| `apps/api` | Railway (`nixpacks.toml`), a VM, or Docker |
-| `apps/worker` + sandbox | A VM with Docker (the sandbox needs a Docker daemon) |
-| PostgreSQL, Redis | Neon, Upstash, or self-hosted |
+The live demo runs on:
 
-Step-by-step guide: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Self-hosting with Docker Compose:
-`docker compose --profile app up -d`.
+| Component | Host |
+| --- | --- |
+| `apps/web`, `apps/site` | Vercel (`vercel.json` in each; the web app proxies `/api` to the API) |
+| `apps/api`, `apps/worker` | Railway (`nixpacks.toml`) |
+| PostgreSQL | Neon |
+| Redis | Upstash |
+
+For the sandbox, run the worker on a VM with Docker (`infra/scripts/setup-worker-vm.sh` sets it up
+in one command). Step-by-step guide: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Self-hosting
+everything with Docker Compose: `docker compose --profile app up -d`.
 
 ### Horizontal scaling, measured
 
